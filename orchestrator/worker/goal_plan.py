@@ -196,13 +196,49 @@ def _parse_task(raw: object, kinds: set[str]) -> tuple[GoalTask | None, str]:
     ), ""
 
 
+JSON_FAILURE_KINDS = ("text_outside", "fence", "decode")
+
+
+def _json_failure_kind(text: object) -> str:
+    """task-0230: why an answer that is not one JSON object failed, as a fixed word and never any of its
+    text: "fence" when the code fence marks are not exactly one pair (none is fine), "text_outside" when
+    one JSON object (in one fenced block or none) has other text before or after it, a language mark
+    other than json included, and "decode" for everything else. Nothing here makes an answer acceptable."""
+
+    if not isinstance(text, str):
+        return "decode"
+    stripped = text.strip()
+    fences = stripped.count("```")
+    if fences not in (0, 2):
+        return "fence"
+    body = stripped
+    if fences == 2:
+        start = stripped.index("```")
+        end = stripped.index("```", start + 3)
+        if stripped[:start].strip() or stripped[end + 3:].strip():
+            return "text_outside"
+        # The same body _strip_fence gave the failed parse; a language mark other than json stays in
+        # it as text before the object.
+        body = _strip_fence(stripped)
+    opening = body.find("{")
+    if opening == -1:
+        return "decode"
+    try:
+        found, finish = json.JSONDecoder().raw_decode(body, opening)
+    except (json.JSONDecodeError, RecursionError):
+        return "decode"
+    if isinstance(found, dict) and (body[:opening].strip() or body[finish:].strip()):
+        return "text_outside"
+    return "decode"
+
+
 def parse_goal_answer(text: str) -> tuple[GoalPlan | None, str]:
     """Return (plan, "") or (None, reason). Any deviation from the schema fails closed."""
 
     try:
         raw = json.loads(_strip_fence(text))
     except (json.JSONDecodeError, TypeError):
-        return None, "goal_answer_malformed:json"
+        return None, "goal_answer_malformed:json:" + _json_failure_kind(text)
     if not isinstance(raw, dict) or set(raw) != PLAN_KEYS:
         return None, "goal_answer_malformed:fields"
     summary = _line(raw["goal_summary"], GOAL_MAX_SUMMARY_CHARS)
@@ -292,6 +328,13 @@ def goal_prompt(goal: str) -> str:
         "change; for read_only, the ones it reads. Never list jarvis.bat or any .env file.\n"
         "- depends_on lists the ids that must finish first. order is every id once, prerequisites first.\n"
         f"- acceptance holds 1 to {GOAL_MAX_ACCEPTANCE} checkable completion criteria.\n"
+        # task-0230: the parser refuses the whole plan when one text is over its limit, so every limit
+        # it checks is stated here from the same constants.
+        f"- Text limits count characters, and one text over its limit refuses the whole plan: "
+        f"title at most {GOAL_MAX_TITLE_CHARS}, purpose, worker_request and owner_decision at most "
+        f"{GOAL_MAX_LINE_CHARS} each, each acceptance criterion at most {GOAL_MAX_CRITERION_CHARS}, "
+        f"at most {GOAL_MAX_PATHS} paths of at most {GOAL_MAX_PATH_CHARS} each, goal_summary at most "
+        f"{GOAL_MAX_SUMMARY_CHARS}, flow at most {GOAL_MAX_FLOW_CHARS}. Keep criteria short and checkable.\n"
         "- owner_decision is none unless the Owner must decide something first (cost, an external service or "
         "publication, deleting data, security or permissions, a path outside the kind, or an unclear goal); "
         "then give the reason.\n"
@@ -305,12 +348,13 @@ def goal_prompt(goal: str) -> str:
         "documents are history, not current rules.\n"
         "- Nothing runs from this plan; the Owner reviews it first.\n\n"
         "Answer with exactly one JSON object and nothing else, in this shape:\n"
-        '{"goal_summary": "<one line, at most 300 characters>",\n'
-        ' "tasks": [{"id": "T1", "title": "<one line, at most 100 characters, no backticks>",\n'
+        f'{{"goal_summary": "<one line, at most {GOAL_MAX_SUMMARY_CHARS} characters>",\n'
+        f' "tasks": [{{"id": "T1", "title": "<one line, at most {GOAL_MAX_TITLE_CHARS} characters, no backticks>",\n'
         '            "kind": "<a kind name above, or none>", "mode": "<edit|read_only>",\n'
-        '            "purpose": "<one line>", "paths": ["<path>"], "depends_on": [],\n'
-        '            "acceptance": ["<criterion>"], "risk": "<low|medium|high>",\n'
-        '            "owner_decision": "<none, or the reason>", "worker_request": "<one line>"}],\n'
+        f'            "purpose": "<one line, at most {GOAL_MAX_LINE_CHARS} characters>", "paths": ["<path>"], "depends_on": [],\n'
+        f'            "acceptance": ["<criterion, at most {GOAL_MAX_CRITERION_CHARS} characters>"], "risk": "<low|medium|high>",\n'
+        f'            "owner_decision": "<none, or the reason, at most {GOAL_MAX_LINE_CHARS} characters>",\n'
+        f'            "worker_request": "<one line, at most {GOAL_MAX_LINE_CHARS} characters>"}}],\n'
         ' "order": ["T1"],\n'
-        ' "flow": "<one line, at most 500 characters, on how the goal proceeds>"}\n'
+        f' "flow": "<one line, at most {GOAL_MAX_FLOW_CHARS} characters, on how the goal proceeds>"}}\n'
     )

@@ -1986,6 +1986,100 @@ def goal_flow(bot, clone: Path) -> None:
           and "file paths" in korean_rule and "API paths" in korean_rule and "proper names" in korean_rule,
           korean_rule)
 
+    # task-0230: a live plan was refused for one 216-character criterion the prompt never limited. The
+    # prompt now states every text limit the parser checks, taken from the parser's own constants.
+    prompt = goal_plan.goal_prompt("x")
+    limit_rule = next((line for line in prompt.splitlines()
+                       if line.startswith("- Text limits count characters")), "")
+    check("goal: the lead prompt states every text limit the parser checks, with the parser's values",
+          "refuses the whole plan" in limit_rule and all(part in limit_rule for part in (
+              f"title at most {goal_plan.GOAL_MAX_TITLE_CHARS},",
+              f"purpose, worker_request and owner_decision at most {goal_plan.GOAL_MAX_LINE_CHARS} each,",
+              f"each acceptance criterion at most {goal_plan.GOAL_MAX_CRITERION_CHARS},",
+              f"at most {goal_plan.GOAL_MAX_PATHS} paths of at most {goal_plan.GOAL_MAX_PATH_CHARS} each,",
+              f"goal_summary at most {goal_plan.GOAL_MAX_SUMMARY_CHARS},",
+              f"flow at most {goal_plan.GOAL_MAX_FLOW_CHARS}.")), limit_rule)
+    check("goal: the answer shape gives the limit of every text field",
+          all(part in prompt for part in (
+              f'"goal_summary": "<one line, at most {goal_plan.GOAL_MAX_SUMMARY_CHARS} characters>"',
+              f'"title": "<one line, at most {goal_plan.GOAL_MAX_TITLE_CHARS} characters, no backticks>"',
+              f'"purpose": "<one line, at most {goal_plan.GOAL_MAX_LINE_CHARS} characters>"',
+              f'"acceptance": ["<criterion, at most {goal_plan.GOAL_MAX_CRITERION_CHARS} characters>"]',
+              f'"owner_decision": "<none, or the reason, at most {goal_plan.GOAL_MAX_LINE_CHARS} characters>"',
+              f'"worker_request": "<one line, at most {goal_plan.GOAL_MAX_LINE_CHARS} characters>"',
+              f'"flow": "<one line, at most {goal_plan.GOAL_MAX_FLOW_CHARS} characters, on how the goal proceeds>"')),
+          prompt[-900:])
+    saved_limit = goal_plan.GOAL_MAX_CRITERION_CHARS
+    try:
+        goal_plan.GOAL_MAX_CRITERION_CHARS = 150
+        moved_prompt = goal_plan.goal_prompt("x")
+    finally:
+        goal_plan.GOAL_MAX_CRITERION_CHARS = saved_limit
+    check("goal: the stated limit follows the parser's constant, not a copy of its value",
+          "each acceptance criterion at most 150," in moved_prompt and "criterion, at most 150 characters" in moved_prompt
+          and f"criterion at most {saved_limit}," not in moved_prompt)
+    at_limit = {
+        "acceptance": goal_task("T1", acceptance=["가" * goal_plan.GOAL_MAX_CRITERION_CHARS]),
+        "purpose": goal_task("T1", purpose="가" * goal_plan.GOAL_MAX_LINE_CHARS),
+        "worker_request": goal_task("T1", worker_request="가" * goal_plan.GOAL_MAX_LINE_CHARS),
+        "owner_decision": goal_task("T1", owner_decision="가" * goal_plan.GOAL_MAX_LINE_CHARS),
+        "path count": goal_task("T1", paths=[f"apps/studyroom/{n}.json" for n in range(goal_plan.GOAL_MAX_PATHS)]),
+        "path length": goal_task("T1", paths=["apps/studyroom/" + "a" * (goal_plan.GOAL_MAX_PATH_CHARS - 15)]),
+    }
+    over_limit = {
+        "acceptance": goal_task("T1", acceptance=["가" * (goal_plan.GOAL_MAX_CRITERION_CHARS + 1)]),
+        "purpose": goal_task("T1", purpose="가" * (goal_plan.GOAL_MAX_LINE_CHARS + 1)),
+        "worker_request": goal_task("T1", worker_request="가" * (goal_plan.GOAL_MAX_LINE_CHARS + 1)),
+        "owner_decision": goal_task("T1", owner_decision="가" * (goal_plan.GOAL_MAX_LINE_CHARS + 1)),
+        "path count": goal_task("T1", paths=[f"apps/studyroom/{n}.json" for n in range(goal_plan.GOAL_MAX_PATHS + 1)]),
+        "path length": goal_task("T1", paths=["apps/studyroom/" + "a" * (goal_plan.GOAL_MAX_PATH_CHARS - 14)]),
+    }
+    at_reasons = {name: goal_plan.parse_goal_answer(goal_answer([task]))[1] for name, task in at_limit.items()}
+    over_reasons = {name: goal_plan.parse_goal_answer(goal_answer([task]))[1] for name, task in over_limit.items()}
+    check("goal: the stated limits are the ones the parser enforces, at the limit and one over",
+          all(reason == "" for reason in at_reasons.values())
+          and over_reasons == {"acceptance": "goal_answer_malformed:task_acceptance:T1",
+                               "purpose": "goal_answer_malformed:task_text:T1",
+                               "worker_request": "goal_answer_malformed:task_text:T1",
+                               "owner_decision": "goal_answer_malformed:task_text:T1",
+                               "path count": "goal_answer_malformed:task_paths:T1",
+                               "path length": "goal_answer_malformed:task_paths:T1"},
+          f"{at_reasons} | {over_reasons}")
+
+    # task-0230: an answer that is not one JSON object names why with a fixed word, never with its text.
+    one = goal_answer([goal_task("T1")])
+    json_cases = {
+        "text before": ("SECRET 계획입니다:\n" + one, "text_outside"),
+        "text after": (one + "\nSECRET 이상입니다", "text_outside"),
+        "a fenced block with text around it": ("SECRET 계획:\n```json\n" + one + "\n```\nSECRET 끝", "text_outside"),
+        "text after the object inside the fence": ("```json\n" + one + "\nSECRET\n```", "text_outside"),
+        "two fenced blocks": ("```json\n" + one + "\n```\n```json\n" + one + "\n```", "fence"),
+        "an unclosed fence": ("```json\n" + one, "fence"),
+        "a fence of another language": ("```python\n" + one + "\n```", "text_outside"),
+        "an unclosed fence after a closed one": ("```json\n" + one + "\n```\n```", "fence"),
+        "broken JSON": (one[:-5], "decode"),
+        "broken JSON in one fence": ("```json\n" + one[:-5] + "\n```", "decode"),
+        "broken JSON in a one-line fence": ("```" + one[:-5] + "```", "decode"),
+        "broken JSON over lines, starting on the fence line": (
+            "```" + json.dumps(json.loads(one), ensure_ascii=False, indent=2)[:-5] + "\n```", "decode"),
+        "no object at all": ("SECRET not a plan", "decode"),
+        "an empty answer": ("", "decode"),
+        "a list, not an object, with text": ("SECRET [1, 2]", "decode"),
+    }
+    json_reasons = {name: goal_plan.parse_goal_answer(text)[1] for name, (text, _) in json_cases.items()}
+    check("goal: a JSON failure names its kind: text outside the object, the fence marks, or the JSON itself",
+          all(json_reasons[name] == "goal_answer_malformed:json:" + kind for name, (_, kind) in json_cases.items())
+          and set(kind for _, kind in json_cases.values()) == set(goal_plan.JSON_FAILURE_KINDS),
+          str({name: r for name, r in json_reasons.items() if r != "goal_answer_malformed:json:" + json_cases[name][1]}))
+    check("goal: a JSON failure reason carries none of the answer's text",
+          all("SECRET" not in reason and "계획" not in reason for reason in json_reasons.values()))
+    check("goal: the finer JSON reasons accept nothing new: one fence or none still parses, text around it still fails",
+          goal_plan.parse_goal_answer(one)[0] is not None
+          and goal_plan.parse_goal_answer("```json\n" + one + "\n```")[0] is not None
+          and goal_plan.parse_goal_answer("```\n" + one + "\n```")[0] is not None
+          and goal_plan.parse_goal_answer("```" + one + "```")[0] is not None
+          and all(goal_plan.parse_goal_answer(text)[0] is None for text, _ in json_cases.values()))
+
     # The Policy Gate: fixed rules, and the lead's words can only make a verdict stricter.
     def verdict_of(**fields) -> policy_gate.TaskVerdict:
         task, why = goal_plan._parse_task(goal_task("T1", **fields), {k.name for k in claude_worker.WORK_KINDS})
@@ -2128,7 +2222,7 @@ def goal_flow(bot, clone: Path) -> None:
               and "jarvis.bat" in prompts[0] and "never change anything" in prompts[0] and "Nothing runs" in prompts[0])
         bad = claude_lead.run_goal_plan("x", runner=answer("SECRET-DO-NOT-SHOW not a plan"))
         check("goal lead: a malformed answer fails closed and keeps no model text",
-              not bad.ok and bad.reason == "goal_answer_malformed:json" and "SECRET" not in str(bad), str(bad))
+              not bad.ok and bad.reason == "goal_answer_malformed:json:decode" and "SECRET" not in str(bad), str(bad))
         nested = claude_lead.run_goal_plan("x", runner=answer("[" * 100000 + "]" * 100000))
         deep_stdout = claude_lead.run_goal_plan("x", runner=lambda p, r: subprocess.CompletedProcess(
             ["claude"], 0, "[" * 100000 + "]" * 100000, ""))
@@ -2249,11 +2343,11 @@ def goal_flow(bot, clone: Path) -> None:
         failure_saved = json.loads(failure_file.read_text(encoding="utf-8")) if failed.get("failure_path") else {}
         check("goal job: a failed plan keeps a failure record outside the repository, without the answer text",
               failure_file.parent == plan_dir and failure_saved.get("ok") is False
-              and failure_saved.get("reason") == "goal_answer_malformed:json" and failure_saved.get("goal") == "x"
+              and failure_saved.get("reason") == "goal_answer_malformed:json:decode" and failure_saved.get("goal") == "x"
               and failure_saved.get("executed") is False and "SECRET-DO-NOT-SHOW" not in failure_file.read_text(encoding="utf-8")
               and "plan" not in failure_saved, str(failure_saved))
         check("goal job: a failed plan's reply explains the reason in Korean and names the failure record",
-              "- 이유: 팀장 답이 계획 형식에 맞지 않습니다: JSON으로 읽을 수 없습니다" in failed_reply
+              "- 이유: 팀장 답이 계획 형식에 맞지 않습니다: JSON으로 읽을 수 없습니다 (JSON 문법이 맞지 않습니다)" in failed_reply
               and f"- 실패 기록(팀장 답 원문 없음): {failure_file}" in failed_reply
               and "task를 만들거나 실행하지 않았습니다" in failed_reply, failed_reply)
         check("goal bot: failure labels name the sub-task, and an unknown code gets no label",
@@ -2262,6 +2356,17 @@ def goal_flow(bot, clone: Path) -> None:
               and bot._goal_failure_label("lead_failed:RuntimeError") == "팀장 실행이 실패했습니다"
               and bot._goal_failure_label("goal_answer_malformed:task_reason:T1") == ""
               and bot._goal_failure_label("something_else") == "")
+        # task-0230: each JSON failure kind has its own wording after the json one; an unknown kind keeps
+        # the json wording alone.
+        json_label = "팀장 답이 계획 형식에 맞지 않습니다: JSON으로 읽을 수 없습니다"
+        check("goal bot: each JSON failure kind is explained in Korean after the json wording",
+              set(bot.GOAL_JSON_FAILURE_LABELS) == set(goal_plan.JSON_FAILURE_KINDS)
+              and all(bot._goal_failure_label("goal_answer_malformed:json:" + kind)
+                      == f"{json_label} ({bot.GOAL_JSON_FAILURE_LABELS[kind]})" for kind in goal_plan.JSON_FAILURE_KINDS)
+              and bot._goal_failure_label("goal_answer_malformed:json:text_outside").endswith("(JSON 앞이나 뒤에 다른 글이 있습니다)")
+              and bot._goal_failure_label("goal_answer_malformed:json") == json_label
+              and bot._goal_failure_label("goal_answer_malformed:json:other") == json_label
+              and not any("`" in label for label in bot.GOAL_JSON_FAILURE_LABELS.values()))
         # task-0226 repair 1: every reason the parser gives has a wording, and the wording names the
         # case that gave it (a backtick title, a repeated prerequisite).
         unlabelled = {name: r for name, (p, r) in refused.items() if not bot._goal_failure_label(r)}

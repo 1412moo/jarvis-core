@@ -1945,6 +1945,12 @@ GOAL_MALFORMED_LABELS = {
     "order_dependency": "order에서 선행 작업이 뒤에 옵니다",
     "unreadable": "답을 읽지 못했습니다",
 }
+# task-0230: the kind of a JSON failure (goal_plan.JSON_FAILURE_KINDS), shown after the json wording.
+GOAL_JSON_FAILURE_LABELS = {
+    "text_outside": "JSON 앞이나 뒤에 다른 글이 있습니다",
+    "fence": "코드 블록 표시가 한 쌍이 아닙니다(코드 블록이 여러 개이거나 닫히지 않았습니다)",
+    "decode": "JSON 문법이 맞지 않습니다",
+}
 
 
 def _goal_failure_label(reason: str) -> str:
@@ -1962,6 +1968,8 @@ def _goal_failure_label(reason: str) -> str:
     template = GOAL_MALFORMED_LABELS.get(code)
     if template is None:
         return ""
+    if code == "json" and task_id in GOAL_JSON_FAILURE_LABELS:
+        template += " (" + GOAL_JSON_FAILURE_LABELS[task_id] + ")"
     return "팀장 답이 계획 형식에 맞지 않습니다: " + template.replace("{id}", _discord_safe(task_id) or "어느 작업")
 
 
