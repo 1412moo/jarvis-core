@@ -2,11 +2,12 @@
 
 - id: `task-0230-goal-plan-prompt-text-limits-and-json-failure`
 - title: `/goal 팀장 계획 프롬프트에 글자 수 한도를 모두 적고 JSON 실패 사유 코드를 세분화`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-13 14:19 UTC`
-- updated_at: `2026-11-13 15:30 UTC`
+- updated_at: `2026-11-13 16:36 UTC`
 - summary: `실제 봇 /goal 검증에서 팀장 계획이 두 번 goal_answer_malformed:json으로, 진단 실행 한 번이 216자 완료 조건 때문에 task_acceptance로 거절됐다. A: goal_prompt에 파서가 검사하는 모든 텍스트 한도(완료 조건 200자, 목적·지시·Owner 결정 사유 300자, 경로 수와 길이 포함)를 같은 상수로 적는다. B: JSON 실패를 json:text_outside, json:fence, json:decode로 나누고 한국어 설명을 붙인다. 답 원문은 계속 남기지 않고, 파서 한도·판정 기준·Policy Gate·/goal 동작은 바꾸지 않는다.`
+- completion_evidence: `candidate 628f247c66297d02733cff4c97e63ea47206450e: Reviewer PASS, no findings; QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Studyroom smoke, secrets check, Worker smoke total=820 failed=0); Owner final approval recorded in the task file. Live bot /goal run not yet verified.`
 - source_command: `Owner 지시: 제안서 A+B 승인 (Claude Code 세션)`
 
 ## 기준선
@@ -107,6 +108,33 @@ SOP §3대로 staged 변경에 `claude -p --agent self-reviewer --tools Read,Gre
 
 수정 뒤 다시 돌린 결과: Worker smoke total=820 failed=0(새 경우는 기존 새 검사 안에 더해 수가 같다), Discord `--self-check-suite` rc=0, discord-intake smoke rc=0, SOP validator PASS, `check_no_secrets.py` PASS, `git diff --check` 통과. 사전 점검은 commit 직전에 다시 돌린다.
 
+## Reviewer 결과 (candidate `628f247c66297d02733cff4c97e63ea47206450e`)
+
+verdict PASS, findings 없음. 이 절과 아래 QA 절은 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다. Reviewer unverified: 기록의 검사 실행 결과(QA에서 실행), 범위 밖 파일(`claude_lead.py`, Console 등)에 `goal_answer_malformed:json`과 정확히 같은지 비교하는 곳이 없는지(QA에서 확인), 실제 봇 `/goal` 1회(main 반영과 봇 재시작 뒤).
+
+## QA 결과 (candidate `628f247c66297d02733cff4c97e63ea47206450e`)
+
+- scratchpad의 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 작업 트리 깨끗(실행 전후), baseline 대비 변경 파일 4개(범위 owned 행 안), `jarvis.bat` 트리에 없음. QA worktree는 지웠다.
+- 저장소 전체(smoke와 task 기록 제외)에서 `malformed:json`이 나오는 곳은 `goal_plan.py`의 새 반환 한 줄뿐이다. 그 사유를 정확히 같은지 비교하는 코드는 없다(Reviewer unverified 2).
+- `git diff --check` 통과, 사전 점검 rc=0, SOP validator PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Studyroom smoke rc=0, `check_no_secrets.py` PASS, Worker smoke total=820 failed=0.
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(사유 코드를 낱낱이 적은 문서가 없고 기록이 candidate에 포함됨).
+- 확인하지 못한 것: 완료 기준의 실제 봇 `/goal` 1회. 바뀐 프롬프트가 실제 팀장 답을 한도 안으로 만드는지는 그 실행으로만 확인된다.
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0230을 최종 승인해 main에 반영할까요?
+
+[Owner 답]
+최종 승인
+```
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `Confirm Complete`로 DONE이 됐다(updated_at `2026-11-13 16:36 UTC`). 브라우저 창 대신 Console 화면이 쓰는 같은 Preview·Confirm API를 불렀다. Console은 worktree에서 띄웠고 끈 상태다(시작한 PID 종료, 8790 포트 listener 없음). `docs/master-plan-history.md` 끝에 이 task 항목을 붙였다. 이 기록과 history 항목을 DONE checkpoint로 브랜치에 커밋한 뒤 로컬 main을 ff-only로 옮긴다. master-plan은 바꾸지 않았다. push와 봇 재시작은 하지 않았다. 완료 기준의 실제 봇 `/goal` 1회는 아직 미확인이며, 봇 재시작 뒤 Owner가 실행하면 결과를 이 기록에 적는다.
+
 ## Manager 요약
 
 각 행의 "출처" 칸이 인용한 원문 블록의 제목이다. 인용은 그 블록의 문장을 그대로 옮겼고, 해석은 오른쪽 칸에만 적는다.
@@ -121,3 +149,5 @@ SOP §3대로 staged 변경에 `claude -p --agent self-reviewer --tools Read,Gre
 | A6 | Owner 결정 (원문, 제안서) | "제안서 만들기" | 제안서를 채팅으로 냈다(구현 승인 절 아래의 A·B 범위). 제안서만으로는 구현하지 않았다 |
 | A7 | Owner 결정 (원문, 구현 승인) | "task-0230을 어느 범위로 승인할까요?" | A8 답의 질문. 선택지는 A+B와 A만 |
 | A8 | Owner 결정 (원문, 구현 승인) | "A+B 승인" | 제안서 A와 B 모두의 구현 승인. A 1·2는 구현 절의 프롬프트 한도와 smoke, B는 `json:text_outside`·`json:fence`·`json:decode`와 한국어 설명·smoke. 경로 수·길이 한도도 적은 것과 SOP·README를 고치지 않은 것은 구현 절의 Manager 해석. A 제외 항목(파서 한도, 판정 기준, Policy Gate, 답 원문 비저장 계약, `/goal`·`approve`·`/go` 동작, Console)은 바꾸지 않았다. 권장하지 않은 두 가지(JSON 앞뒤 글 허용, 답 원문 저장)는 하지 않았다. A 완료 기준 중 Worker smoke·SOP validator·비밀 검사·사전 점검은 Implementer 검증 절과 Self-review 절, 실제 봇 `/goal` 1회는 main 반영과 봇 재시작 뒤 Owner가 하며 결과를 이 기록에 적는다. 적기 전에는 이 task의 완료 보고에서 그 기준을 미확인으로 둔다. push·PR·`jarvis.bat`은 범위 밖이고 봇 재시작은 QA 뒤 Owner에게 따로 묻는다 |
+| A9 | Owner 결정 (원문, 최종 승인) | "task-0230을 최종 승인해 main에 반영할까요?" | A10 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A10 | Owner 결정 (원문, 최종 승인) | "최종 승인" | candidate `628f247`의 최종 승인. Complete 절대로 completion_evidence 기록, DONE 전이, history 항목, DONE checkpoint, 로컬 main ff-only를 했다. push와 봇 재시작은 이 승인에 들지 않는다. 실제 봇 `/goal` 1회는 아직 미확인이다 |
