@@ -151,3 +151,14 @@ Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Conf
 | A8 | Owner 결정 (원문, 구현 승인) | "A+B 승인" | 제안서 A와 B 모두의 구현 승인. A 1·2는 구현 절의 프롬프트 한도와 smoke, B는 `json:text_outside`·`json:fence`·`json:decode`와 한국어 설명·smoke. 경로 수·길이 한도도 적은 것과 SOP·README를 고치지 않은 것은 구현 절의 Manager 해석. A 제외 항목(파서 한도, 판정 기준, Policy Gate, 답 원문 비저장 계약, `/goal`·`approve`·`/go` 동작, Console)은 바꾸지 않았다. 권장하지 않은 두 가지(JSON 앞뒤 글 허용, 답 원문 저장)는 하지 않았다. A 완료 기준 중 Worker smoke·SOP validator·비밀 검사·사전 점검은 Implementer 검증 절과 Self-review 절, 실제 봇 `/goal` 1회는 main 반영과 봇 재시작 뒤 Owner가 하며 결과를 이 기록에 적는다. 적기 전에는 이 task의 완료 보고에서 그 기준을 미확인으로 둔다. push·PR·`jarvis.bat`은 범위 밖이고 봇 재시작은 QA 뒤 Owner에게 따로 묻는다 |
 | A9 | Owner 결정 (원문, 최종 승인) | "task-0230을 최종 승인해 main에 반영할까요?" | A10 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
 | A10 | Owner 결정 (원문, 최종 승인) | "최종 승인" | candidate `628f247`의 최종 승인. Complete 절대로 completion_evidence 기록, DONE 전이, history 항목, DONE checkpoint, 로컬 main ff-only를 했다. push와 봇 재시작은 이 승인에 들지 않는다. 실제 봇 `/goal` 1회는 아직 미확인이다 |
+
+## 실사용 확인 (DONE 뒤, 완료 기준의 실제 봇 `/goal` 1회)
+
+- 봇 재시작: Owner가 재시작했다. 봇 프로세스는 `2026-11-14 13:29 +0900`에 시작됐고, 이 task의 DONE checkpoint 커밋(`f609138`, `2026-11-14 01:37 +0900`)보다 뒤라서 이 task의 코드로 실행 중이다.
+- 실행: Owner가 실패했던 두 번과 같은 목표("Studyroom 콘텐츠 하나를 만들고, 그 내용을 다룬 Daily AI Radar 요약을 이어서 만들어줘")로 실제 봇 `/goal`을 1회 보냈다.
+- 결과: **성공**. 계획 파일 `goal-20261114-051510-601.json`(저장소 밖 goal-plans 폴더, `created_at` `2026-11-14 05:15 UTC`)이 생겼다. `goal_answer_malformed`도 `task_acceptance` 거절도 없었다.
+  - 계획: T1 `studyroom_content`(`apps/studyroom/content/learn.json`에 학습 주제 1건 추가) → T2 `daily_ai_radar`(T1에 의존, `apps/daily-ai-radar/examples/`에 입력 JSON과 report.md 추가). 2단계, 순서 T1 → T2.
+  - policy gate(dry run): `overall` `auto`, auto 2 / needs_owner 0 / forbidden 0.
+  - 실행 상태: `dry_run: true`, `executed: false`. `plan_sha256` `ea837bc6faff8e657e6f0d80fe3902c45db2c81d33f59e1d9e9e70169faffcb3`.
+  - 비용: 약 $0.26, 약 44초, 10 turn.
+- 확인하지 않은 것: `/goal <goal-id> approve`와 `/go` 실행(task-0229의 실제 봇 확인 항목)은 아직 하지 않았다.
