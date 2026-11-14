@@ -375,5 +375,33 @@
         "answer": 0
       }
     ]
+  },
+  {
+    "id": "learn-manager-orchestration",
+    "title": "Manager 전담 오케스트레이션과 Director의 역할 경계",
+    "developer_explanation": "여러 Worker가 함께 일하는 조직에서는 누가 Worker를 배정하고 순서를 정하며 실패 시 재시도·수정을 결정하는지가 한 곳에 모여 있어야 합니다. 이 판단을 평가 역할과 섞으면 계획을 세운 쪽과 그 결과를 평가하는 쪽이 같아집니다. 그래서 오케스트레이션 책임과 평가 책임을 서로 다른 역할에 나눕니다.",
+    "beginner_explanation": "공사 현장에서 현장소장은 어느 작업자를 언제 어떤 일에 투입할지 정하고, 건축주 대리인은 현장소장의 계획과 완성된 결과를 평가해 건축주에게 보고합니다. 대리인이 작업자를 직접 부리기 시작하면 누가 일정을 책임지는지 흐려집니다.",
+    "jarvis_example": "AGENTS.md의 Jarvis Multi-Agent SOP v0.1은 Manager만 Worker orchestration 책임을 갖는다고 정합니다. Manager는 work package, dependency, file ownership, Worker 생성·배정·순서, retry·repair와 실제 Git evidence 대조를 관리합니다. Director는 Owner와 소통하는 primary Codex task로, Manager의 계획과 최종 결과를 평가하고 Owner에게 최종 Director Report 한 번만 제출하며, Worker의 assignment, 순서, retry 또는 repair를 직접 결정하지 않습니다. Manager의 nested spawning이 지원되지 않거나 불명확하면 Director가 Manager의 확정된 assignment plan을 기계적으로 실행할 수 있지만, 이 fallback은 작업 생성 위치만 바꾸며 orchestration 판단 책임은 Manager에 남습니다. budget 안의 처리는 Manager가 Owner 개입 없이 수행하고, budget이 소진됐으면 Manager → Director로 escalation하며, budget 증액은 Owner만 결정합니다.",
+    "related_recordroom": [],
+    "quiz": [
+      {
+        "question": "AGENTS.md의 SOP에서 Worker의 배정·순서·retry·repair를 결정하는 역할은 누구인가요?",
+        "options": [
+          "Director",
+          "Manager",
+          "Reviewer"
+        ],
+        "answer": 1
+      },
+      {
+        "question": "Manager의 nested spawning이 지원되지 않아 Director가 Manager의 확정된 assignment plan을 실행할 때, orchestration 판단 책임은 어디에 있나요?",
+        "options": [
+          "작업을 실행한 Director로 넘어간다",
+          "Owner가 직접 맡는다",
+          "Manager에 남는다 — fallback은 작업 생성 위치만 바꾼다"
+        ],
+        "answer": 2
+      }
+    ]
   }
 ]
