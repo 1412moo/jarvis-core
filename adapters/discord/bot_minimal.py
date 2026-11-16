@@ -1777,7 +1777,10 @@ def _run_approve_parse(command_text: str) -> dict[str, Any]:
     # /approve would start the old execution path and leave the candidate behind.
     if TASK_ID_PATTERN.fullmatch(task_id.lower()):
         waiting_file = REPO_ROOT / "memory" / "tasks" / f"{task_id.lower()}.md"
-        if waiting_file.is_file() and _final_review_record(waiting_file) is not None:
+        # task-0233: so is one waiting on a qa_unverified_owner_review record.
+        if waiting_file.is_file() and (
+            _final_review_record(waiting_file) is not None or _owner_review_waiting_record(waiting_file) is not None
+        ):
             return _error_payload("approve_not_for_final_review")
 
     parse_result = {
@@ -2750,6 +2753,9 @@ def _run_reject(task_id: str, task_file: Path, status: str, command: str, work_k
     Only NEEDS_APPROVAL -> FAILED, written with a rejection record in one atomic write and audited.
     main is not touched and the attempt's branch and worktree stay. The rejected record is not an
     accept record, so a rejected candidate cannot be accepted afterwards.
+
+    task-0233: a task waiting in NEEDS_APPROVAL on a qa_unverified_owner_review record is rejected
+    the same way; from FAILED the Owner then retries or resumes with /go as before.
     """
 
     if status != "NEEDS_APPROVAL":
@@ -2761,6 +2767,8 @@ def _run_reject(task_id: str, task_file: Path, status: str, command: str, work_k
     try:
         record = _final_review_record(task_file)
         parsed = claude_worker.parse_final_review_record(record or "")
+        if parsed is None:
+            parsed = claude_worker.parse_owner_review_record(_owner_review_waiting_record(task_file) or "")
         if parsed is None:
             return _error_payload("reject_record_invalid")
         rejected = claude_worker.owner_rejected_record(*parsed)
@@ -2829,10 +2837,28 @@ def _final_review_record(task_file: Path) -> str | None:
     return record
 
 
-def _accept_record(task_file: Path, status: str) -> str | None:
-    """task-0220: the record accept takes for this status, or None."""
+def _owner_review_waiting_record(task_file: Path) -> str | None:
+    """task-0233: the qa_unverified_owner_review record of a Worker task waiting in NEEDS_APPROVAL.
 
-    return _final_review_record(task_file) if status == "NEEDS_APPROVAL" else _owner_review_record(task_file)
+    Since task-0233 that stop waits in NEEDS_APPROVAL like the final approval (task-0220); a task
+    stopped there earlier keeps its FAILED status and _owner_review_record alone still finds it.
+    """
+
+    metadata = _read_task_metadata(task_file) or {}
+    if metadata.get("status") != "NEEDS_APPROVAL":
+        return None
+    return _owner_review_record(task_file)
+
+
+def _accept_record(task_file: Path, status: str) -> str | None:
+    """task-0220: the record accept takes for this status, or None.
+
+    task-0233: a NEEDS_APPROVAL task may wait on either record; FAILED keeps the owner-review one.
+    """
+
+    if status == "NEEDS_APPROVAL":
+        return _final_review_record(task_file) or _owner_review_waiting_record(task_file)
+    return _owner_review_record(task_file)
 
 
 def _owner_review_record(task_file: Path) -> str | None:
@@ -2907,7 +2933,13 @@ def _run_worker_job(
             "output_summary": summary,
             "error_reason": "" if success else summary,
         }
-        applied, reason = _apply_execution_result(task_id, execution_result, candidate_info, execution_request)
+        # task-0233: a qa_unverified_owner_review stop waits for the Owner like the final approval,
+        # so it is DOING -> NEEDS_APPROVAL in the same atomic write; the record itself is unchanged.
+        waits = not success and claude_worker.parse_owner_review_record(summary) is not None
+        applied, reason = _apply_execution_result(
+            task_id, execution_result, candidate_info, execution_request,
+            transition_override=("DOING", "NEEDS_APPROVAL") if waits else None,
+        )
         _audit_execution_result(
             task_id=task_id, source="go", execution_result=execution_result, applied=applied, reason=reason
         )
@@ -2962,13 +2994,20 @@ def _run_worker_job(
     audit_errors: list[str | None] = []
     # task-0220: settled once, under the locks, from the task file.
     accept_status = ""
+    # task-0233: whether a NEEDS_APPROVAL accept starts from a qa_unverified_owner_review record,
+    # so its replies offer that wait's choices and not the final approval's revise and recheck.
+    accept_owner_review = False
     if accept or mode:
         accept_file = REPO_ROOT / "memory" / "tasks" / f"{task_id}.md"
         try:
             accept_status = (_read_task_metadata(accept_file) or {}).get("status", "") if accept_file.is_file() else ""
+            accept_owner_review = (
+                accept_status == "NEEDS_APPROVAL" and _owner_review_waiting_record(accept_file) is not None
+            )
         except (OSError, UnicodeDecodeError):
             # The locks must still be released below; no status means no record, so accept refuses.
             accept_status = ""
+            accept_owner_review = False
 
     def approve() -> tuple[bool, str]:
         # The same approval audit as /go; the transition depends on where accept started.
@@ -3062,7 +3101,16 @@ def _run_worker_job(
     payload = {"result_type": "work_result", **outcome.to_dict()}
     if accept or mode:
         payload["audit_error"] = audit_errors[-1] if audit_errors else None
-        payload["final_review"] = accept_status == "NEEDS_APPROVAL"
+        payload["final_review"] = accept_status == "NEEDS_APPROVAL" and not accept_owner_review
+        payload["owner_review_waiting"] = accept_owner_review
+    if outcome.reason == "qa_unverified_owner_review":
+        # task-0233: a stop recorded above (a run, a resume or a revise) waits in NEEDS_APPROVAL
+        # when its record applied; a recheck's stop ends the wait in FAILED as before.
+        task_file = REPO_ROOT / "memory" / "tasks" / f"{task_id}.md"
+        waiting = task_file.is_file() and _owner_review_waiting_record(task_file) is not None
+        payload["owner_review_waiting"] = waiting
+        if waiting:
+            payload["final_review"] = False
     return payload
 
 
@@ -3691,6 +3739,17 @@ def _format_work_reply(result: dict[str, Any]) -> str:
         lines.append(
             f"다음 선택지: `/go {task_id} accept` 최종 승인 · `/go {task_id} recheck` 재검토 · `/go {task_id} revise <지시>` 수정 요청 · `/go {task_id} reject` 거절 "
             f"(main이 움직였으면 거절한 뒤 `/go {task_id} resume`: Reviewer·QA·최종 승인을 다시 거치는 새 실행) · `/status {task_id}` 상태 확인"
+        )
+    elif result.get("owner_review_waiting") and result.get("reason") == "accept_transition_failed":
+        lines.append(
+            f"다음 선택지: `/status {task_id}`로 상태를 확인한 뒤 `/go {task_id} accept` 또는 `/go {task_id} reject`"
+        )
+    elif result.get("owner_review_waiting") and accept:
+        # task-0233: the task waits in NEEDS_APPROVAL, where /go and resume are refused until the
+        # Owner rejects it; reject is the existing NEEDS_APPROVAL -> FAILED.
+        lines.append(
+            f"다음 선택지: {accept}`/go {task_id} reject` 거절 (거절 뒤 `/go {task_id}` 처음부터 재시도 또는 "
+            f"`/go {task_id} resume` 이 시도에서 이어가기) · `/status {task_id}` 상태 확인 · 직접 개입(worktree {result.get('worktree')})"
         )
     elif result.get("read_only"):
         # task-0201: nothing to resume or accept; the worktree is kept only when files changed.

@@ -256,6 +256,53 @@ def _test_radar_date_default_and_override() -> None:
     _assert(result.radar_date == "2026-06-20", "radar date override not applied")
 
 
+def _example_pair_problems(examples_dir: Path) -> list[str]:
+    """task-0233: every <name>-input.json with a <name>-report.md renders to that report.
+
+    The render uses the input's own radar_date, as run_demo.py does without --radar-date, and
+    the comparison ignores line endings only (read_text reads CRLF and LF alike). A report with
+    no input next to it is a problem too, so a pair cannot lose its input unnoticed.
+    """
+
+    problems: list[str] = []
+    for report_path in sorted(examples_dir.glob("*-report.md")):
+        input_path = examples_dir / f"{report_path.name[: -len('-report.md')]}-input.json"
+        if not input_path.is_file():
+            problems.append(f"{report_path.name}: no {input_path.name}")
+            continue
+        rendered = render_markdown_report(run_daily_ai_radar(input_path))
+        if rendered != report_path.read_text(encoding="utf-8"):
+            problems.append(f"{report_path.name}: differs from the render of {input_path.name}")
+    return problems
+
+
+def _test_example_reports_match_their_inputs() -> None:
+    examples_dir = APP_ROOT / "examples"
+    _assert(
+        (examples_dir / "sample-report.md").is_file(),
+        "the sample pair must stay among the checked examples",
+    )
+    problems = _example_pair_problems(examples_dir)
+    _assert(not problems, "example report mismatch: " + "; ".join(problems))
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp = Path(temp_dir)
+        (temp / "a-input.json").write_bytes(SAMPLE_INPUT.read_bytes())
+        report = (examples_dir / "sample-report.md").read_text(encoding="utf-8")
+        (temp / "a-report.md").write_text(report.replace("\n", "\r\n"), encoding="utf-8", newline="")
+        _assert(not _example_pair_problems(temp), "line endings alone must not count as a mismatch")
+        (temp / "a-report.md").write_text(report + "extra\n", encoding="utf-8")
+        _assert(
+            _example_pair_problems(temp) == ["a-report.md: differs from the render of a-input.json"],
+            "a changed report must be caught",
+        )
+        (temp / "b-report.md").write_text(report, encoding="utf-8")
+        _assert(
+            "b-report.md: no b-input.json" in _example_pair_problems(temp),
+            "a report without its input must be caught",
+        )
+
+
 def main() -> None:
     tests = (
         _test_sample_report_sections,
@@ -269,6 +316,7 @@ def main() -> None:
         _test_stdout_mode_does_not_create_repo_file,
         _test_output_mode_writes_only_requested_file,
         _test_radar_date_default_and_override,
+        _test_example_reports_match_their_inputs,
     )
     for test in tests:
         test()

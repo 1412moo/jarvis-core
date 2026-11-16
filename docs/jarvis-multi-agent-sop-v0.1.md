@@ -447,9 +447,12 @@ worktree를 지운다. 결과는 채널에 "검증 안 된 Worker 답"으로 보
    `unverified` 항목에 그 항목을 혼자서 확인하는 검사 이름이나 `none`을 `qa`로
    적는다. 모든 `unverified` 항목의 `qa`가 6개 검사 중 하나이면 QA 통과로 확인된
    것으로 본다. `qa`가 `none`이거나 없거나 목록 밖이면 QA가 통과해도 반영하지 않고
-   `qa_unverified_owner_review`로 실패해 Owner 확인 대상으로 남긴다(candidate 보존,
-   새 상태 없음). 이때 실패 기록은
-   `qa:qa_unverified_owner_review candidate=<40hex> baseline=<40hex> attempt=<N>`이다(12항).
+   `qa_unverified_owner_review`로 멈춰 Owner 확인 대상으로 남긴다(candidate 보존,
+   새 상태 없음). 이때 기록은
+   `qa:qa_unverified_owner_review candidate=<40hex> baseline=<40hex> attempt=<N>`이고(12항), 아래 최종 승인
+   대기와 같이 `DOING→NEEDS_APPROVAL`과 한 번의 원자적 쓰기로 적용한다(task-0233, 그 전에 이 기록으로 멈춘 task와 recheck가 미확인 항목으로 끝난 task(task-0151)는 FAILED로 남는다).
+   이 대기도 `/go`·`resume`·`recover`·`/approve`를 받지 않고 12항의 accept와 거절만 받으며, 다시 하려면 거절한 뒤 `/go`나 `resume`이다.
+   `revise`와 `recheck`는 최종 승인 대기 기록에만 한다.
    `unverified` 필드가 없거나 `[]`도 `- {...}` 항목 목록도 아니면
    분류할 수 없는 항목이 있는 것으로 보고 같이 멈춘다. 모든 항목이 확인돼도 파이프라인은 반영하지 않고 Owner 최종 승인을
    기다린다(task-0220). `/go`는 실행 승인이고 main 반영 승인이 아니다. 실행 기록은
@@ -469,9 +472,9 @@ worktree를 지운다. 결과는 채널에 "검증 안 된 Worker 답"으로 보
     실패는 task가 DONE으로 남으므로 Owner 확인 대상이다. ff-only 반영 이전의 실패는 main에
     반영되지 않는다. ff-only 뒤의 기록·checkpoint 단계에서 실패하면 candidate는 이미
     main에 있으므로 Owner 확인 대상이다. 실패한 시도는 보존한다.
-12. Accept. `/go <id> accept`는 9항의 최종 승인 대기 기록이 있는 NEEDS_APPROVAL task와(최종 승인, task-0220) 9항의 실패 기록이 있는 FAILED task에만, Owner가 확인 대기
+12. Accept. `/go <id> accept`는 9항의 최종 승인 대기 기록이나 확인 대기 기록이 있는 NEEDS_APPROVAL task와(최종 승인 task-0220, 확인 대기 task-0233) 9항의 기록이 있는 FAILED task(task-0233 전에 멈춘 task와 recheck가 미확인 항목으로 끝난 task)에만, Owner가 확인 대기
     항목을 확인한 뒤 명시적으로 요청할 때만 한다. 순서는 candidate 식별 → main baseline 확인 →
-    8항 QA 6개 재실행 → 승인 전이(`FAILED→TODO→DOING`, 최종 승인 대기면 `NEEDS_APPROVAL→DOING`, `/go`와 같은 Owner 승인 감사) → baseline
+    8항 QA 6개 재실행 → 승인 전이(`FAILED→TODO→DOING`, NEEDS_APPROVAL 대기면 `NEEDS_APPROVAL→DOING`, `/go`와 같은 Owner 승인 감사) → baseline
     재확인 → ff-only → `DOING→DONE` → checkpoint이며 Reviewer는 다시 호출하지 않는다. 식별은
     기록된 candidate·baseline·attempt를 git 상태와 대조한다. 기록 형식이 다르면
     `accept_record_invalid`, attempt 이름이 다른 task와 겹치면 `accept_attempt_ambiguous`, 기록보다
@@ -487,7 +490,7 @@ worktree를 지운다. 결과는 채널에 "검증 안 된 Worker 답"으로 보
     전이가 적용되지 않으면 `accept_transition_failed`다. 승인 전이 뒤의 실패는 9~11항과 같이
     처리하며 다시 accept하지 않는다. main이 baseline과 다르면 accept 안에서 rebase·merge·resume으로 우회하지 않는다. 거절 뒤의 resume은 Reviewer·QA·최종 승인을 다시 거치는 새 실행이다.
     잠금과 상태로 중복 반영을 막는다. 실행 중인 accept가 있으면 `worker_busy`, 이미 DONE이면 `accept_requires_failed:<상태>`다.
-    거절. `/go <id> reject`는 최종 승인 대기 task에만 하며(task-0220) `NEEDS_APPROVAL→FAILED`와 거절 기록
+    거절. `/go <id> reject`는 최종 승인 대기 task와 9항의 확인 대기 기록으로 NEEDS_APPROVAL에 대기 중인 task에만 하며(task-0220, task-0233) `NEEDS_APPROVAL→FAILED`와 거절 기록
     `owner:owner_rejected candidate=<40hex> baseline=<40hex> attempt=<N>`을 한 번의 원자적 쓰기로 적용하고 Owner 승인 감사와
     실행 결과 감사를 남긴다. main은 바뀌지 않고 attempt는 보존되며, 거절된 candidate는 accept할 수 없다. 다시 하려면 `/go`나
     `/go <id> resume`이다. 상태가 다르면 `reject_requires_final_review:<상태>`, `/work`로 만든 task가 아니면

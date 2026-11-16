@@ -50,7 +50,7 @@
 - 기본: `TODO → DOING → DONE`
 - 차단 해소 흐름: `TODO → BLOCKED → DOING → DONE`
 - 승인 기반 흐름: `TODO → NEEDS_APPROVAL → DOING`
-- Worker 최종 승인 흐름(task-0220): `TODO → DOING → NEEDS_APPROVAL → DOING → DONE`
+- Worker 최종 승인 흐름(task-0220): `TODO → DOING → NEEDS_APPROVAL → DOING → DONE`. QA가 확인하지 못한 Reviewer 항목이 남은 Owner 확인 대기(`qa_unverified_owner_review`)도 같은 흐름이다(task-0233)
 
 운영 규칙:
 - `DONE`은 검증 근거가 있을 때만 사용한다.
@@ -108,12 +108,13 @@ writer는 이 4쌍을 거부한다. `DOING`에서는 실행이 진행 중일 수
 | Jarvis Console Complete | `DOING` → `DONE` |
 | Discord `/go` (`/work`로 만든 TODO task, task-0182) | `TODO` → `DOING` |
 | Discord `/go` 재시도·resume (`/work`로 만든 FAILED task, task-0182. `/retry`는 task-0179에서 폐기) | `FAILED` → `TODO`, 바로 이어서 `TODO` → `DOING` |
-| Discord `/go <id> accept` (`qa_unverified_owner_review` 기록이 있는 FAILED task, QA 재실행 통과 뒤에만) | `FAILED` → `TODO`, 바로 이어서 `TODO` → `DOING` |
+| Discord `/go <id> accept` (`qa_unverified_owner_review` 기록이 있는 FAILED task, task-0233 전에 멈춘 task와 recheck가 미확인 항목으로 끝난 task, QA 재실행 통과 뒤에만) | `FAILED` → `TODO`, 바로 이어서 `TODO` → `DOING` |
+| Discord `/go <id> accept` (`qa_unverified_owner_review` 기록으로 대기 중인 NEEDS_APPROVAL task, QA 재실행 통과 뒤에만, task-0233) | `NEEDS_APPROVAL` → `DOING` |
 | Discord `/go <id> accept` (최종 승인 대기 기록이 있는 NEEDS_APPROVAL task, QA 재실행 통과 뒤에만, task-0220) | `NEEDS_APPROVAL` → `DOING` |
-| Discord `/go <id> reject` (최종 승인 대기 기록이 있는 NEEDS_APPROVAL task, 거절 기록과 함께, main 불변, task-0220) | `NEEDS_APPROVAL` → `FAILED` |
+| Discord `/go <id> reject` (최종 승인 대기 기록이나 `qa_unverified_owner_review` 기록이 있는 NEEDS_APPROVAL task, 거절 기록과 함께, main 불변, task-0220·task-0233) | `NEEDS_APPROVAL` → `FAILED` |
 | Discord `/go <id> revise <지시>` (최종 승인 대기 task, main 불변, task-0220) | `NEEDS_APPROVAL` → `DOING`, 실행 결과로 `DOING` → `NEEDS_APPROVAL` 또는 `DOING` → `FAILED` |
 | Discord `/go <id> recheck` (최종 승인 대기 task, Worker 없음, main 불변, task-0220) | 통과와 QA 실패면 전이 없음, Reviewer 지적·미확인 항목이면 `NEEDS_APPROVAL` → `FAILED` |
-| 실행 결과 기록 `_apply_execution_result` (Reviewer·QA를 통과한 Worker 실행의 최종 승인 대기, task-0220) | `DOING` → `NEEDS_APPROVAL` |
+| 실행 결과 기록 `_apply_execution_result` (Reviewer·QA를 통과한 Worker 실행의 최종 승인 대기 task-0220, QA는 통과했지만 확인되지 않은 Reviewer 항목이 남은 Owner 확인 대기 task-0233) | `DOING` → `NEEDS_APPROVAL` |
 | Discord `/approve` 승인 / 거절 | `NEEDS_APPROVAL` → `DOING` / `NEEDS_APPROVAL` → `FAILED` |
 | 실행 결과 기록 `_apply_execution_result` (`/approve`·`/go` 실행 뒤. `/run`·`/retry`는 task-0179에서 폐기) | 성공 `DOING` → `DONE`, 실패 `DOING` → `FAILED` |
 | Discord `/go <id> recover` (`/work`로 만든 DOING task, 실행 중인 Worker가 없고 마지막 시도의 실행 표지가 가리키는 프로세스가 모두 끝났을 때만, task-0167) | `DOING` → `FAILED` (실패 기록과 함께, 재실행 없음) |

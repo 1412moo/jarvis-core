@@ -1387,6 +1387,10 @@ def revise_recheck_flow(bot, clone: Path, status_of) -> None:
     check("recheck: unverified entries end the wait with the record accept still takes",
           stopped.get("reason") == "qa_unverified_owner_review" and status_of(unverified_id) == "FAILED"
           and bot._owner_review_record(unverified_path) is not None and git(["rev-parse", "HEAD"], clone) == after, str(stopped.get("reason")))
+    # task-0233: a recheck still ends the wait in FAILED, and FAILED still takes that record (the task-0151 path).
+    check("recheck: that FAILED record is still the accept record and is not a NEEDS_APPROVAL wait",
+          bot._accept_record(unverified_path, "FAILED") == bot._owner_review_record(unverified_path)
+          and bot._owner_review_waiting_record(unverified_path) is None and stopped.get("owner_review_waiting") is False)
 
     # A resumed attempt keeps the Owner's instructions.
     carried_id, _carried_first = waiting_task("Studyroom glossary에 이어가기 용어 추가")
@@ -3184,24 +3188,45 @@ def bot_flow(clone: Path, worktrees: Path) -> None:
     stopped = bot._run_worker_job(owner_task, started["request"], started["command"])
     task_path = clone / "memory" / "tasks" / f"{owner_task}.md"
     record = bot._owner_review_record(task_path)
-    check("bot: qa_unverified_owner_review stop leaves FAILED and the exact record", status_of(owner_task) == "FAILED"
-          and record == claude_worker.owner_review_record(stopped["candidate"], stopped["baseline"], 1), str(record))
-    check("bot: that reply offers /go <id> accept", f"`/go {owner_task} accept` 확인을 마친 candidate 반영" in bot._format_reply(stopped))
+    # task-0233: the stop waits in NEEDS_APPROVAL with the same record, like the final approval.
+    check("bot: qa_unverified_owner_review stop waits in NEEDS_APPROVAL with the exact record", status_of(owner_task) == "NEEDS_APPROVAL"
+          and record == claude_worker.owner_review_record(stopped["candidate"], stopped["baseline"], 1)
+          and bot._owner_review_waiting_record(task_path) == record and bot._final_review_record(task_path) is None
+          and stopped.get("owner_review_waiting") is True and stopped.get("final_review") is not True, str(record))
+    stopped_reply = bot._format_reply(stopped)
+    check("bot: that reply offers /go <id> accept", f"`/go {owner_task} accept` 확인을 마친 candidate 반영" in stopped_reply)
+    check("bot: that reply offers reject and names retry and resume only after it, never revise or recheck",
+          f"`/go {owner_task} reject` 거절 (거절 뒤 `/go {owner_task}` 처음부터 재시도 또는 `/go {owner_task} resume` 이 시도에서 이어가기)" in stopped_reply
+          and f"다음 선택지: `/go {owner_task}` 처음부터 재시도" not in stopped_reply
+          and "revise" not in stopped_reply and "recheck" not in stopped_reply, stopped_reply)
+    waiting_before = task_path.read_bytes()
+    check("bot: the waiting task refuses /go, resume, revise, recheck, recover and /approve and keeps its record",
+          bot._run_command(f"/go {owner_task}").get("reason") == "status_not_startable:NEEDS_APPROVAL"
+          and bot._run_command(f"/go {owner_task} resume").get("reason") == "status_not_startable:NEEDS_APPROVAL"
+          and bot._run_command(f"/go {owner_task} revise 고쳐 줘").get("reason") == "revise_record_invalid"
+          and bot._run_command(f"/go {owner_task} recheck").get("reason") == "recheck_record_invalid"
+          and bot._run_command(f"/go {owner_task} recover").get("reason") == "recover_requires_doing:NEEDS_APPROVAL"
+          and bot._run_command(f"/approve {owner_task} approve").get("reason") == "approve_not_for_final_review"
+          and task_path.read_bytes() == waiting_before and status_of(owner_task) == "NEEDS_APPROVAL")
 
     approvals_before = audits.count("approval")
     started = bot._run_command(f"/go {owner_task} accept")
     check("bot: accept starts without a status change or approval audit", started.get("result_type") == "work_started"
-          and started.get("accept") is True and status_of(owner_task) == "FAILED" and audits.count("approval") == approvals_before)
+          and started.get("accept") is True and status_of(owner_task) == "NEEDS_APPROVAL" and audits.count("approval") == approvals_before)
     check("bot: accept started reply", bot._format_reply(started).startswith(f"▶️ 승인됨 (accept): {owner_task} → "))
     check("bot: a second /go while accept runs is refused", bot._run_command(f"/go {owner_task} accept").get("reason") == "worker_busy")
     real_run_tests = claude_worker._run_tests
     claude_worker._run_tests = lambda worktree: (False, "forced failure")
     qa_failed = bot._run_worker_job(owner_task, started["request"], started["command"], False, True)
     claude_worker._run_tests = real_run_tests
-    check("bot: accept QA failure keeps FAILED, the record and no approval audit", qa_failed.get("reason") == "accept_qa_failed"
-          and status_of(owner_task) == "FAILED" and bot._owner_review_record(task_path) == record
+    check("bot: accept QA failure keeps the wait, the record and no approval audit", qa_failed.get("reason") == "accept_qa_failed"
+          and status_of(owner_task) == "NEEDS_APPROVAL" and bot._owner_review_waiting_record(task_path) == record
           and audits.count("approval") == approvals_before and qa_failed.get("audit_error") is None)
-    check("bot: that reply offers accept again", f"`/go {owner_task} accept`" in bot._format_reply(qa_failed))
+    qa_failed_reply = bot._format_reply(qa_failed)
+    check("bot: that reply offers accept again and reject, not the final approval's revise and recheck",
+          qa_failed.get("owner_review_waiting") is True and qa_failed.get("final_review") is False
+          and f"`/go {owner_task} accept`" in qa_failed_reply and f"`/go {owner_task} reject` 거절" in qa_failed_reply
+          and "revise" not in qa_failed_reply and "recheck" not in qa_failed_reply, qa_failed_reply)
 
     head_before = git(["rev-parse", "HEAD"], clone)
     executions_before = audits.count("execution")
@@ -3224,6 +3249,7 @@ def bot_flow(clone: Path, worktrees: Path) -> None:
     check("bot: an accept reply without a QA rerun does not claim a pass",
           "통과" not in bot._format_reply({"ok": True, "result_type": "work_result", "task_id": owner_task,
                                           "accepted": True, "qa_checks": {}}).split("- 테스트:")[1].split("\n")[0])
+    owner_review_reject_flow(bot, clone, status_of)
     # task-0183: last, so its own approval and execution audits leave the counts above alone.
     final_approval_bot_flow(bot, clone, status_of)
     revise_recheck_flow(bot, clone, status_of)
@@ -3233,6 +3259,45 @@ def bot_flow(clone: Path, worktrees: Path) -> None:
     discussion_flow(bot, clone, status_of)
     call_flow(bot, clone)
     report_bot_flow(bot, clone, status_of)
+
+
+def owner_review_reject_flow(bot, clone: Path, status_of) -> None:
+    """task-0233: reject a qa_unverified_owner_review wait, then resume and retry from FAILED as before."""
+
+    task_id = bot._run_command("/work Studyroom glossary에 확인 대기 거절 용어 추가").get("task_id", "")
+    os.environ["FAKE_WORKER"], os.environ["FAKE_REVIEW"] = "ok", "unverifiednone"
+    started = bot._run_command(f"/go {task_id}")
+    stopped = bot._run_worker_job(task_id, started["request"], started["command"])
+    task_path = clone / "memory" / "tasks" / f"{task_id}.md"
+    head = git(["rev-parse", "HEAD"], clone)
+    rejected = bot._run_command(f"/go {task_id} reject")
+    metadata = bot._read_execution_review_metadata(task_path)
+    check("owner review reject: NEEDS_APPROVAL -> FAILED with the rejection record, main unchanged",
+          stopped.get("reason") == "qa_unverified_owner_review" and rejected.get("result_type") == "reject_result"
+          and rejected.get("candidate") == stopped.get("candidate") and status_of(task_id) == "FAILED"
+          and metadata.get("execution_summary") == claude_worker.owner_rejected_record(stopped["candidate"], stopped["baseline"], 1)
+          and git(["rev-parse", "HEAD"], clone) == head, str(rejected))
+    check("owner review reject: the rejected candidate cannot be accepted or rejected again",
+          bot._run_command(f"/go {task_id} accept").get("reason") == "accept_record_invalid"
+          and bot._run_command(f"/go {task_id} reject").get("reason") == "reject_requires_final_review:FAILED")
+    os.environ["FAKE_REVIEW"] = "pass"
+    resumed = bot._run_command(f"/go {task_id} resume")
+    check("owner review reject: resume starts from FAILED as before", resumed.get("result_type") == "work_started"
+          and resumed.get("resume") is True and resumed.get("retry") is True and status_of(task_id) == "DOING", str(resumed))
+    again = bot._run_worker_job(task_id, resumed["request"], resumed["command"], True)
+    check("owner review reject: the resumed run waits for the final approval",
+          again.get("awaiting_owner") is True and status_of(task_id) == "NEEDS_APPROVAL" and bot._final_review_record(task_path) is not None,
+          f"{again.get('stage')}:{again.get('reason')}")
+    bot._run_command(f"/go {task_id} reject")
+    os.environ["FAKE_REVIEW"] = "unverifiednone"
+    retried = bot._run_command(f"/go {task_id}")
+    stopped_again = bot._run_worker_job(task_id, retried["request"], retried["command"])
+    check("owner review reject: a plain retry from FAILED runs again and waits on a new owner-review record",
+          retried.get("retry") is True and stopped_again.get("reason") == "qa_unverified_owner_review"
+          and status_of(task_id) == "NEEDS_APPROVAL" and bot._owner_review_waiting_record(task_path) is not None,
+          f"{stopped_again.get('stage')}:{stopped_again.get('reason')}")
+    bot._run_command(f"/go {task_id} reject")
+    os.environ["FAKE_WORKER"], os.environ["FAKE_REVIEW"] = "ok", "pass"
 
 
 def report_bot_flow(bot, clone: Path, status_of) -> None:
