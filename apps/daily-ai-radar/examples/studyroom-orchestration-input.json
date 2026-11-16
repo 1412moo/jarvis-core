@@ -1,0 +1,21 @@
+{
+  "input_type": "daily_ai_radar_curated_metadata",
+  "radar_date": "2026-11-14",
+  "operator": "studyroom-fixture",
+  "notes": "Deterministic fixture only. The single item is a manual summary of the Studyroom learn item learn-manager-orchestration (apps/studyroom/content/learn.json), not a verified external release. No web calls were made and no source bodies are stored.",
+  "items": [
+    {
+      "item_id": "radar-001",
+      "observed_date": "2026-11-14",
+      "source_name": "Studyroom learn item",
+      "source_type": "studyroom_content",
+      "source_url_or_ref": "studyroom:learn-manager-orchestration",
+      "title": "Manager 전담 오케스트레이션과 Director의 역할 경계",
+      "summary": "Manager만 Worker orchestration 책임을 갖고, work package, dependency, file ownership, Worker 생성·배정·순서, retry·repair와 실제 Git evidence 대조를 관리합니다. Director는 Manager의 계획과 최종 결과를 평가하고 Owner에게 최종 Director Report 한 번만 제출하며, Worker의 assignment, 순서, retry 또는 repair를 직접 결정하지 않습니다. Director가 Manager의 확정된 assignment plan을 기계적으로 실행하는 fallback은 작업 생성 위치만 바꾸며 orchestration 판단 책임은 Manager에 남습니다.",
+      "claimed_capability": "오케스트레이션 책임과 평가 책임을 서로 다른 역할에 나눕니다. budget 안의 처리는 Manager가 Owner 개입 없이 수행하고, budget이 소진됐으면 Manager → Director로 escalation하며, budget 증액은 Owner만 결정합니다.",
+      "area": "orchestration",
+      "evidence_level": "manual_summary",
+      "notes": "Studyroom 학습 콘텐츠를 수동 정리한 항목입니다. 사람 승인 경계: budget 증액은 Owner만 결정합니다."
+    }
+  ]
+}
