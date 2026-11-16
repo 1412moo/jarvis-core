@@ -226,3 +226,25 @@ Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Conf
 | A24 | Owner 결정 (원문, self-review 지적 질문) | "형식 검사 유지 (Recommended)" | Console 파서의 `goal_fields_error` 검사를 유지한다. 이 답은 이 task에만 효력이 있다 |
 | A25 | Owner 결정 (원문, 최종 승인) | "task-0229를 최종 승인해 main에 반영할까요?" | A25a 답의 질문 |
 | A25a | Owner 결정 (원문, 최종 승인) | "최종 승인" | Console로 완료 근거를 남기고 Complete한 뒤 main을 ff-only로 옮긴다. push와 봇 재시작은 포함하지 않는다 |
+
+## 실사용 확인 (DONE 뒤, 실제 봇)
+
+봇 재시작(`2026-11-14 13:29 +0900`, task-0230 DONE checkpoint 뒤) 뒤 Owner가 실제 봇으로 목표 1건을 처음부터 끝까지 진행했다. task-0230 기록의 실사용 확인 절이 같은 `/goal` 실행을 적는다.
+
+| 단계 | Owner 명령 | 결과 |
+| --- | --- | --- |
+| 계획 | `/goal Studyroom 콘텐츠 하나를 만들고, 그 내용을 다룬 Daily AI Radar 요약을 이어서 만들어줘` | `goal-20261114-051510-601`. T1 `studyroom_content` → T2 `daily_ai_radar`, policy gate auto 2/0/0. 약 $0.26 |
+| 승인 | `/goal goal-20261114-051510-601 approve` | TODO task 2개: `task-0231-studyroom-learn-tab-manager-1-add`, `task-0232-daily-ai-radar-t1-learn-fixture-summary-report-add`(`goal_depends_on` task-0231). 두 파일에 목표 지시 묶음과 `brief_sha256`이 있다 |
+| T1 실행 | `/go task-0231-…` | Worker → Reviewer → QA 통과 뒤 `qa:qa_unverified_owner_review`로 멈춤(status `FAILED`, candidate `69cb276`). Worker $0.24, Reviewer $0.21 |
+| T1 반영 | `/go task-0231-… accept` | main에 `69cb276`(learn.json +28줄)과 기록 커밋 `35728e3`. task-0231 `DONE` |
+| T2 실행 | `/go task-0232-…` | 같은 이유로 멈춤(candidate `c778170`). 확인 대기 항목은 완료 조건 2(`run_demo.py --radar-date 2026-11-14` 출력과 report.md 일치)였다. Worker $0.53, Reviewer $0.24 |
+| T2 반영 | `/go task-0232-… accept` | main에 `c778170`(Radar 예제 2파일)과 기록 커밋 `30c2e33`. task-0232 `DONE` |
+
+- Owner 확인 근거: accept 전에 Manager가 후보 worktree에서 확인했다. T1은 diff(항목 1건 추가, 기존 항목 그대로)와 Studyroom smoke 5/5. T2는 같은 명령으로 다시 렌더링한 결과가 커밋된 report.md와 줄바꿈(CRLF/LF)만 다르고 같았고, Radar smoke 통과, 기존 sample 파일 그대로였다. 반영 뒤 main에서도 두 smoke가 통과했다.
+- 합계 비용(API 환산 추정): 약 $1.47(계획 1회, Worker 2회, Reviewer 2회).
+- 실사용에서 본 것(다음 작업 후보, 이 task의 결함 판정 아님):
+  1. 두 task 모두 Owner 확인 대기로 멈췄고, 그동안 status가 `FAILED`로 보였다. 실제로는 QA를 통과하고 확인만 기다리는 상태였다.
+  2. T2의 확인 대기 항목은 결정론적으로 확인할 수 있는 것(렌더링 출력 비교)이었지만 QA 검사가 다루지 않아 Owner에게 넘어왔다.
+  3. 후보 커밋 메시지 본문이 task 제목이 아니라 목표 문장 전체였다.
+  4. approve가 만든 task 파일은 accept 기록 커밋 전까지 main 작업 트리에 커밋되지 않은 채 있었다.
+- 확인하지 않은 것: 실제 봇에서의 거절 경우(선행 task가 DONE이 아닐 때 `/go`, 두 번째 `approve`). smoke로만 확인했다.
