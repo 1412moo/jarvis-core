@@ -2,11 +2,12 @@
 
 - id: `task-0233-record-the-worker-owner-review-stop-as-needs`
 - title: `Record the Worker owner review stop as NEEDS_APPROVAL and check Daily AI Radar example pairs`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-16 02:38 UTC`
-- updated_at: `2026-11-16 10:03 UTC`
+- updated_at: `2026-11-16 15:26 UTC`
 - summary: `실사용(goal-20261114-051510-601)에서 QA를 통과하고 Owner 확인만 기다리던 task-0231·0232가 FAILED로 보였고, task-0232의 확인 항목(렌더링 출력 비교)은 기계로 확인할 수 있었다. A: qa_unverified_owner_review 멈춤을 task-0220 최종 승인 대기와 같은 DOING→NEEDS_APPROVAL로 기록하고 accept·reject가 그 대기를 받게 한다. B: Daily AI Radar smoke가 examples의 input·report 쌍을 다시 렌더링해 비교한다.`
+- completion_evidence: `candidate 9f0466d8ab153aad6348935d1a05e64ed04d6c34: Reviewer FINDINGS (3 minor, all accepted by the Owner under SOP section 8); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Daily AI Radar smoke, Studyroom smoke, secrets check, Worker smoke total=828 failed=0); Owner final approval recorded in the task file. Live bot NEEDS_APPROVAL wait not yet verified.`
 - source_command: `Owner 지시: 제안서 A+B 승인 (Claude Code 세션)`
 
 ## 기준선
@@ -115,6 +116,50 @@ self-reviewer가 적은 한계: 이 대기에서 revise·recheck가 `revise_reco
 
 수정 뒤 검증: SOP validator PASS(negative_failures=0), Daily AI Radar smoke 통과, `check_no_secrets.py` PASS, `git diff --check` 통과. 코드 변경이 없어 Worker smoke(828/0)는 다시 돌리지 않았다. 사전 점검 `check_task_record.py --require-quotes`는 아래 다시 실행 결과로 PASS(violations=0, WARNING은 위와 같은 `docs/master-plan-history.md` 1건).
 
+## Reviewer 결과 (candidate `9f0466d8ab153aad6348935d1a05e64ed04d6c34`)
+
+verdict FINDINGS, minor 3건. 이 절부터 아래 Complete 절까지는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다.
+
+1. minor: Manager 요약 A6가 SOP·task-model 수정을 승인된 A의 일부처럼 적었다. 제안서 A에는 그 수정이 없고, 근거(AGENTS.md 판정 규칙 5의 drift 방지)는 구현 절의 Manager 해석에만 있다.
+2. minor: Radar `_example_pair_problems`가 입력 없는 보고를 문제로 세는 것은 제안서 B에 없는 검사이고, 요약 A6는 그 차이를 적지 않았다(구현 절의 Manager 해석에만 있다).
+3. minor: 제안서 "공통"의 조건(push·PR·`jarvis.bat`·봇 재시작 범위 밖, 저장소 밖 worktree, 완료 기준 네 가지)과 B의 `tests_rerun` 단서가 요약에 없다.
+
+Reviewer unverified: 기록의 검사 실행 결과(Worker smoke, Radar smoke, SOP validator, 사전 점검, 비밀 검사), 대기 중 revise·recheck·`/approve` 거절의 실행 결과, worktree 상태(모두 QA에서 실행), 실제 봇의 다음 unverified 대기(봇 재시작 뒤).
+
+## Owner 결정 (원문, minor 수용)
+
+```text
+[Manager 질문]
+minor 3건을 수용하고 같은 candidate로 QA를 진행할까요?
+
+[Owner 답]
+3건 모두 수용
+```
+
+SOP §8의 Owner minor finding 수용(수동 경로)에 따라 위 3건을 이 candidate에 한해 수용하고 repair 없이 같은 candidate로 QA를 진행했다. repair_count는 0 그대로다. 지적 1·2가 말한 SOP·task-model 수정과 입력 없는 보고 검사는 이 수용으로 Owner가 받아들인 것이다. 지적 3의 조건 충족은 아래 Manager 요약 A6에 더했다.
+
+## QA 결과 (candidate `9f0466d8ab153aad6348935d1a05e64ed04d6c34`)
+
+- scratchpad의 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 작업 트리 깨끗(실행 전후, ignored 포함), baseline 대비 변경 파일 6개(범위 owned 행 안), `jarvis.bat` 트리에 없음. QA worktree는 지웠다.
+- `git diff --check` 통과, 사전 점검 `--require-quotes` rc=0, SOP validator PASS(negative_failures=0), Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0(실제 예제 두 쌍 포함), Studyroom smoke rc=0(5/5), `check_no_secrets.py` PASS(findings=0), Worker smoke total=828 failed=0(대기 중 `/go`·resume·revise·recheck·recover·`/approve` 거절과 `owner_review_reject_flow` 포함, Reviewer unverified 1·2).
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(이 대기를 서술하는 기준 문서 SOP·task-model의 수정이 candidate에 들어 있다).
+- 확인하지 못한 것: 완료 기준의 실제 봇 다음 unverified 대기 1회가 NEEDS_APPROVAL로 보이는지. main 반영과 봇 재시작 뒤에만 확인된다.
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0233을 최종 승인해 main에 반영할까요?
+
+[Owner 답]
+최종 승인
+```
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm해 DONE이 됐다(updated_at `2026-11-16 15:26 UTC`). 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수(`preview_completion_evidence`·`confirm_completion_evidence`, `preview_task_transition`·`confirm_task_transition`)를 한 프로세스 안에서 불렀다. `docs/master-plan-history.md` 끝에 이 task 항목을 붙였다. 이 기록과 history 항목을 DONE checkpoint로 브랜치에 커밋한 뒤 로컬 main을 ff-only로 옮긴다. master-plan은 바꾸지 않았다. push와 봇 재시작은 하지 않았다. 완료 기준의 실제 봇 다음 unverified 대기 1회는 아직 미확인이며, 봇 재시작 뒤 그 대기가 생기면 결과를 이 기록에 적는다.
+
 ## 비범위 / 남은 일
 
 - Console이 이 대기를 최종 승인 대기처럼 안내하지 않는다(다음 행동 일반 문구, Hold 안내의 `/approve` 문구). 별도 task 후보.
@@ -127,13 +172,17 @@ self-reviewer가 적은 한계: 이 대기에서 revise·recheck가 `revise_reco
 
 | # | 출처 | 원문 인용 | Manager 해석과 충족 |
 | --- | --- | --- | --- |
-| A1 | Owner 결정 (원문, 제안서) | "[Manager 질문]" | 질문의 표지(세 블록 모두 같다) |
+| A1 | Owner 결정 (원문, 제안서) | "[Manager 질문]" | 질문의 표지(다섯 블록 모두 같다) |
 | A2 | Owner 결정 (원문, 제안서) | "다음 작업 제안서를 만들까요?" | A4 답의 질문. task-0229 실사용 기록의 관찰 1·2를 줄이는 다음 bounded work package 제안 |
-| A3 | Owner 결정 (원문, 제안서) | "[Owner 답]" | 답의 표지(세 블록 모두 같다) |
+| A3 | Owner 결정 (원문, 제안서) | "[Owner 답]" | 답의 표지(다섯 블록 모두 같다) |
 | A4 | Owner 결정 (원문, 제안서) | "제안서 만들어줘" | 제안서를 채팅으로 냈다(구현 승인 절 아래의 A·B 범위). 제안서만으로는 구현하지 않았다 |
 | A5 | Owner 결정 (원문, 구현 승인) | "task-0233을 어느 범위로 승인할까요?" | A6 답의 질문. 선택지는 A만과 A+B |
-| A6 | Owner 결정 (원문, 구현 승인) | "A+B 승인" | 제안서 A와 B 모두의 구현 승인. A는 구현 절의 봇 변경과 SOP·task-model의 이 대기 서술, B는 Radar smoke의 예제 쌍 검사. 제안서의 범위 밖(새 상태, Console 화면, 팀장 명령 실행)은 건드리지 않았다. 완료 기준 중 실제 봇 확인은 봇 재시작 뒤라 아직 미확인이다 |
+| A6 | Owner 결정 (원문, 구현 승인) | "A+B 승인" | 제안서 A와 B 모두의 구현 승인. A는 구현 절의 봇 변경과 SOP·task-model의 이 대기 서술, B는 Radar smoke의 예제 쌍 검사. 제안서의 범위 밖(새 상태, Console 화면, 팀장 명령 실행)은 건드리지 않았다. 완료 기준 중 실제 봇 확인은 봇 재시작 뒤라 아직 미확인이다. SOP·task-model 수정과 B의 입력 없는 보고 검사는 제안서에 없던 Manager 해석이며(구현 절) A12의 minor 수용으로 Owner가 받아들였다. 제안서 공통 조건: 저장소 밖 worktree에서 작업했고, push·PR·`jarvis.bat`·봇 재시작은 하지 않았다(봇 재시작은 QA 뒤 따로 묻는다). 완료 기준 Worker smoke·Radar smoke·SOP validator·사전 점검은 QA 결과 절에서 통과했다. B의 `tests_rerun` 단서대로 Owner 대기가 반드시 줄어든다고는 약속하지 않는다 |
 | A7 | Owner 결정 (원문, 재시도 경로) | "task-0233 A 구현 전에 정할 것이 있습니다." | 제안서 A가 구현 전 질문으로 남긴 재시도·resume 처리 |
 | A8 | Owner 결정 (원문, 재시도 경로) | "Owner 확인 대기(unverified)를 NEEDS_APPROVAL로 바꾸면, 지금 FAILED에서만 되는 /go 재시도·resume을 어떻게 받을까요?" | A10 답의 질문 |
 | A9 | Owner 결정 (원문, 재시도 경로) | "조사해 보니 최종 승인 대기(task-0220)에는 이미 `/go <id> reject`(NEEDS_APPROVAL → FAILED)가 있습니다." | 질문의 근거(조사 절). 기존 reject를 이 대기에도 쓰는 선택지 ①의 전제 |
 | A10 | Owner 결정 (원문, 재시도 경로) | "① reject 먼저 (Recommended)" | reject가 이 대기 기록도 받고, 대기 중 `/go`·resume은 `status_not_startable:NEEDS_APPROVAL`로 거절한다. 거절 뒤 FAILED에서 기존 재시도·resume을 쓴다. 새 전이는 없다(`owner_review_reject_flow` smoke) |
+| A11 | Owner 결정 (원문, minor 수용) | "minor 3건을 수용하고 같은 candidate로 QA를 진행할까요?" | A12 답의 질문. Reviewer FINDINGS(minor 3건) 뒤에 물었다 |
+| A12 | Owner 결정 (원문, minor 수용) | "3건 모두 수용" | SOP §8의 Owner minor 수용. candidate `9f0466d`에 한해 3건 모두 수용, repair 없이 같은 candidate로 QA PASS |
+| A13 | Owner 결정 (원문, 최종 승인) | "task-0233을 최종 승인해 main에 반영할까요?" | A14 답의 질문. QA PASS 뒤에 물었다 |
+| A14 | Owner 결정 (원문, 최종 승인) | "최종 승인" | Console Complete로 DONE, DONE checkpoint 커밋, 로컬 main ff-only 반영. push와 봇 재시작은 포함하지 않는다 |
