@@ -2,11 +2,12 @@
 
 - id: `task-0237-write-the-review-file-for-the-worker-owner-review`
 - title: `Write the review file for the Worker owner review wait`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-19 12:52 UTC`
-- updated_at: `2026-11-19 12:52 UTC`
+- updated_at: `2026-11-19 13:54 UTC`
 - summary: `qa_unverified_owner_review로 멈춘 Worker 실행은 Owner가 확인할 항목을 Discord 답장(길이 제한으로 줄이거나 빼는)에만 남겼고 task 기록에는 기록 문자열만, 저장소 밖 검토 파일은 최종 승인 대기에만 있었다. 이 멈춤에서도 저장소 밖 검토 파일(<attempt>-owner-review.md)에 확인 항목 전체·Reviewer 보고·QA·diff를 쓰고 Discord 보고에 그 경로를 넣는다.`
+- completion_evidence: `candidate 3f725fac302a36de58153bd59e3b0fd93c48a885: Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Daily AI Radar smoke, Studyroom smoke, secrets check, Worker smoke total=839 failed=0); Owner final approval recorded in the task file. Owner review file path in a live bot reply not yet verified (needs a bot restart).`
 - source_command: `Owner 지시: 다음 작업 제안서의 후보 A로 진행 (Claude Code 세션)`
 
 ## 기준선
@@ -114,6 +115,38 @@ Owner가 `/jarvis-self-review task-0237-write-the-review-file-for-the-worker-own
 - minor 3 (함수 이름): 바뀐 곳은 `_format_work_reply`인데 기록은 `_format_reply`라고 적었다. 처리: 조사 절과 구현 절의 이름을 고쳤다.
 - 수정 뒤 검증: 기록만 바뀌어 smoke는 다시 돌리지 않았다. 다시 stage한 뒤 `check_task_record.py --require-quotes` PASS, `git diff --cached --check` 통과.
 
+## Reviewer 결과 (candidate `3f725fac302a36de58153bd59e3b0fd93c48a885`)
+
+verdict PASS, findings 없음, self_deviations 없음. 이 절부터 아래 Complete 절까지는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다.
+
+Reviewer unverified 3건과 처리:
+
+1. Worker smoke `total=839 failed=0`(새 검사와 길이 보정한 task-0150 경계 검사 포함): QA에서 실행해 통과.
+2. Discord self-check suite, discord-intake smoke, Console self-test와 smoke, SOP validator, 비밀 검사, `git diff --check`: QA에서 실행해 통과.
+3. 실행 중 검토 파일이 실제 `REPORT_DIR`(저장소 밖)에 생기고 실제 봇 답장에 경로가 보이는지: 앞부분만 확인했다. QA의 Worker smoke가 실제 `%LOCALAPPDATA%\jarvis-core\reports`에 `task-8000-unverifiednone-owner-review.md` 등을 썼고, Manager가 그 파일의 제목("owner review")과 "Owner check items" 절의 항목을 열어 확인했다. 실제 봇 답장은 봇 재시작 뒤에만 확인된다(미확인).
+
+## QA 결과 (candidate `3f725fac302a36de58153bd59e3b0fd93c48a885`)
+
+- scratchpad의 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 작업 트리 깨끗(실행 전후, ignored 포함), baseline 대비 변경 파일 5개(범위 owned 행 안), `jarvis.bat` 트리에 없음. QA worktree는 지웠다.
+- `git diff --check` 통과, 사전 점검 `--require-quotes` rc=0, SOP validator PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, `check_no_secrets.py` PASS, Worker smoke total=839 failed=0.
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(SOP 9항의 이 대기 서술 수정이 candidate에 들어 있다).
+- 확인하지 못한 것: 실제 봇 답장의 경로 줄(봇 재시작 뒤). Worker smoke가 실제 reports 폴더에 쓰는 `task-8000-*`·`task-801x-*` 테스트 파일에 이번 `-owner-review.md` 15개가 더해졌다(기존 최종 승인 검사와 같은 동작).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0237을 최종 승인해 main에 반영할까요?
+
+[Owner 답]
+최종 승인
+```
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm해 DONE이 됐다(updated_at `2026-11-19 13:54 UTC`). 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 한 프로세스 안에서 불렀다. `docs/master-plan-history.md` 끝에 이 task 항목을 붙였다. 이 기록과 history 항목을 DONE checkpoint로 브랜치에 커밋한 뒤 로컬 main을 ff-only로 옮긴다. master-plan은 바꾸지 않았다. push와 봇 재시작은 하지 않았다. 새 동작은 봇 재시작 뒤에 실제 봇에 적용된다.
+
 ## Manager 요약
 
 각 행의 "출처" 칸이 인용한 원문 블록의 제목이다. 인용은 그 블록의 문장을 그대로 옮겼고, 해석은 오른쪽 칸에만 적는다.
@@ -148,3 +181,7 @@ Owner가 `/jarvis-self-review task-0237-write-the-review-file-for-the-worker-own
 | A26 | Owner 결정 (원문, 구현 승인) | "어느 후보로 진행할까요?" | A28 답의 질문 |
 | A27 | Owner 결정 (원문, 구현 승인) | "[Owner 답]" |  |
 | A28 | Owner 결정 (원문, 구현 승인) | "A로 진행" | 제안서 A의 구현 승인. B·C는 범위 밖. 봇 재시작은 별도 승인 |
+| A29 | Owner 결정 (원문, 최종 승인) | "[Manager 질문]" |  |
+| A30 | Owner 결정 (원문, 최종 승인) | "task-0237을 최종 승인해 main에 반영할까요?" | A32 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A31 | Owner 결정 (원문, 최종 승인) | "[Owner 답]" |  |
+| A32 | Owner 결정 (원문, 최종 승인) | "최종 승인" | Console Complete로 DONE, DONE checkpoint 커밋, 로컬 main ff-only 반영. push와 봇 재시작은 포함하지 않는다 |
