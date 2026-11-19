@@ -403,5 +403,24 @@
         "answer": 2
       }
     ]
+  },
+  {
+    "id": "learn-port-reuse",
+    "title": "포트 재사용과 조용한 이중 실행",
+    "developer_explanation": "서버 소켓의 SO_REUSEADDR 옵션은 운영체제마다 의미가 다릅니다. Windows에서는 이 옵션이 켜져 있으면 이미 다른 서버가 쓰고 있는 포트에 두 번째 서버가 bind할 수 있습니다. 이 경우 오류 없이 서버가 두 개 뜨기 때문에, 이미 쓰는 포트라면 bind가 실패하도록 두는 편이 문제를 바로 드러냅니다.",
+    "beginner_explanation": "이미 손님이 앉은 자리에 다른 손님을 말없이 한 명 더 앉히면, 누가 주문을 받는지 헷갈립니다. 자리가 차 있으면 '이미 사용 중'이라고 알려 주는 편이 낫습니다.",
+    "jarvis_example": "Studyroom 자신의 apps/studyroom/run_web_app.py에 있는 StudyroomServer는 `allow_reuse_address = sys.platform != \"win32\"`로 Windows에서만 주소 재사용을 끕니다. 코드 주석은 \"On Windows SO_REUSEADDR lets a second server bind a port already in use; fail instead.\"라고 적고 있습니다. create_server()와 main()의 기본 host는 127.0.0.1, 기본 port는 8080입니다.",
+    "related_recordroom": [],
+    "quiz": [
+      {
+        "question": "Studyroom의 StudyroomServer가 Windows에서 allow_reuse_address를 끄는 이유로 코드 주석에 적힌 것은 무엇인가요?",
+        "options": [
+          "Windows에서는 SO_REUSEADDR 때문에 이미 사용 중인 포트에 두 번째 서버가 bind할 수 있어, 대신 실패하게 하려고",
+          "Windows에서는 127.0.0.1에 bind할 수 없어서",
+          "주소 재사용을 끄면 서버 응답 속도가 빨라져서"
+        ],
+        "answer": 0
+      }
+    ]
   }
 ]
