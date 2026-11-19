@@ -2,11 +2,12 @@
 
 - id: `task-0236-show-the-console-guidance-for-the-worker-owner`
 - title: `Show the Console guidance for the Worker owner review wait`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-19 04:35 UTC`
-- updated_at: `2026-11-19 04:35 UTC`
+- updated_at: `2026-11-19 09:29 UTC`
 - summary: `task-0233 이후 qa_unverified_owner_review 멈춤도 NEEDS_APPROVAL로 기다리지만 Console은 최종 승인 대기만 구분해, 이 대기의 카드에는 일반 문구가, Hold Preview에는 /approve 안내가 나왔다. A: 이 대기의 카드 다음 행동과 Hold 안내가 /go accept·reject만 말하게 한다. B: 파생 실행 상태(failed)는 그대로 두고 카드에 대기 표시 라벨을 더한다.`
+- completion_evidence: `candidate 98858bdf0ab59b826e2f62c2f234e6c722e4a7f7: Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Daily AI Radar smoke, Studyroom smoke, secrets check, Worker smoke total=828 failed=0); Owner final approval recorded in the task file. Rendered Console card in a real browser not verified.`
 - source_command: `Owner 지시: 제안서 A+B 구현, B는 표시 라벨 추가 (Claude Code 세션)`
 
 ## 기준선
@@ -121,6 +122,40 @@ Owner가 `/jarvis-self-review task-0236-show-the-console-guidance-for-the-worker
 - minor 2 (요청하지 않은 공백 변경): `run_smoke_tests.py`의 기존 줄 `rejected_record = f"..."`에서 `=` 뒤 공백이 빠져 있었다. 처리: baseline대로 되돌렸다(baseline 대비 그 줄의 diff 없음).
 - 수정 뒤 검증(작업 트리): Console `--self-test` rc=0, Console smoke 통과, `git diff HEAD --check` 통과, SOP validator PASS(negative_failures=0), `check_no_secrets` PASS, 다시 stage한 뒤 `check_task_record.py --require-quotes` PASS(아래 사전 점검 결과와 같음).
 
+## Reviewer 결과 (candidate `98858bdf0ab59b826e2f62c2f234e6c722e4a7f7`)
+
+verdict PASS, findings 없음, self_deviations 없음. 이 절부터 아래 Complete 절까지는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다.
+
+Reviewer unverified 5건과 처리:
+
+1. Console smoke(새 카드·Hold/Resume 검사 포함) 실행 결과: QA에서 실행해 통과.
+2. Console `--self-test`와 기록의 음성 확인: self-test는 QA에서 통과. 음성 확인은 Implementer 검증 절의 작업 트리 실행 기록이다.
+3. SOP validator, `check_no_secrets`, 사전 점검, `git diff --check`: QA에서 실행해 통과.
+4. `execution.wait_label` 키가 범위 밖의 다른 사용처를 깨지 않는지: QA worktree에서 Manager가 저장소 전체를 검색했다. `run_web_app.py`와 `web/app.js`의 사용처는 모두 `status`·`summary`를 이름으로 읽고, 키 집합 전체를 비교하는 곳은 smoke 한 곳(이 대기가 아닌 fixture)뿐이다. Discord 봇은 Console의 task view를 읽지 않는다.
+5. 실제 브라우저에서 Waiting for 행 표시: 확인하지 않았다. 문구와 escape는 smoke로만 확인했다.
+
+## QA 결과 (candidate `98858bdf0ab59b826e2f62c2f234e6c722e4a7f7`)
+
+- scratchpad의 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 작업 트리 깨끗(실행 전후, ignored 포함), baseline 대비 변경 파일 5개(범위 owned 행 안), `jarvis.bat` 트리에 없음. QA worktree는 지웠다.
+- `git diff --check` 통과, 사전 점검 `--require-quotes` rc=0, SOP validator PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, `check_no_secrets.py` PASS, Worker smoke total=828 failed=0.
+- 실제 `claude` 호출, 실제 봇 실행, Console 서버 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(Console README 수정이 candidate에 들어 있다).
+- 확인하지 못한 것: 실제 브라우저의 카드 표시(Reviewer unverified 5).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0236을 최종 승인해 main에 반영할까요?
+
+[Owner 답]
+최종 승인
+```
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm해 DONE이 됐다(updated_at `2026-11-19 09:29 UTC`). 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 한 프로세스 안에서 불렀다. `docs/master-plan-history.md` 끝에 이 task 항목을 붙였다. 이 기록과 history 항목을 DONE checkpoint로 브랜치에 커밋한 뒤 로컬 main을 ff-only로 옮긴다. master-plan은 바꾸지 않았다. push와 봇 재시작은 하지 않았다.
+
 ## Manager 요약
 
 각 행의 "출처" 칸이 인용한 원문 블록의 제목이다. 인용은 그 블록의 문장을 그대로 옮겼고, 해석은 오른쪽 칸에만 적는다.
@@ -159,3 +194,7 @@ Owner가 `/jarvis-self-review task-0236-show-the-console-guidance-for-the-worker
 | A30 | Owner 결정 (원문, B 방식) | "그래서 이 값을 바꾸면 기준 문서와 코드가 어긋나게(drift) 돼요." |  |
 | A31 | Owner 결정 (원문, B 방식) | "B를 어떻게 할까요?" |  |
 | A32 | Owner 결정 (원문, B 방식) | "표시 라벨 추가 (Recommended)" | B는 파생 execution.status를 failed로 두고 execution.wait_label과 app.js의 Waiting for 행으로 구현했다. task-model은 바꾸지 않았다. 제안서의 app.js 비변경은 이 답으로 바뀌었다 |
+| A33 | Owner 결정 (원문, 최종 승인) | "[Manager 질문]" |  |
+| A34 | Owner 결정 (원문, 최종 승인) | "task-0236을 최종 승인해 main에 반영할까요?" | A36 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A35 | Owner 결정 (원문, 최종 승인) | "[Owner 답]" |  |
+| A36 | Owner 결정 (원문, 최종 승인) | "최종 승인" | Console Complete로 DONE, DONE checkpoint 커밋, 로컬 main ff-only 반영. push와 봇 재시작은 포함하지 않는다 |
