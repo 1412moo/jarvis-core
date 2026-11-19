@@ -379,6 +379,11 @@ TASK_HOLD_FINAL_REVIEW_NOTICE = (
     "Hold does not approve or reject this Worker result. Resume returns it to "
     "NEEDS_APPROVAL, where only Discord /go accept, reject, revise or recheck decides it."
 )
+# task-0236: a Worker result waiting on the Owner-review record takes /go accept or reject only.
+TASK_HOLD_OWNER_REVIEW_NOTICE = (
+    "Hold는 이 Worker 결과를 승인하거나 거절하지 않는다. Resume하면 NEEDS_APPROVAL로 "
+    "돌아가며, 그 대기는 Discord의 /go accept 또는 /go reject로만 정한다(/approve 아님)."
+)
 # task-0180: Close. Only a manual DOING Task (source_command is not /task), only to
 # CLOSED, with the Owner's closed_reason written in the same replace. CLOSED is final.
 # task-0206: also any FAILED Task, Worker path included.
@@ -1843,6 +1848,19 @@ def parse_task_view_text(file_name: str, text: str) -> dict[str, Any] | None:
             f"Check it, then send /go {task_id} accept, /go {task_id} reject, "
             f"/go {task_id} revise <instruction> or /go {task_id} recheck in Discord."
         )
+    # task-0236: since task-0233 the qa_unverified_owner_review stop waits here too. It takes
+    # accept or reject only; /approve, revise and recheck are refused while it waits.
+    elif task_view_owner_review_waiting(status, execution):
+        # The derived execution status stays "failed" (docs/task-model.md section 10); this
+        # label only tells the card what the Task is waiting for.
+        execution["wait_label"] = TASK_VIEW_OWNER_REVIEW_WAIT_LABEL
+        next_action = (
+            "Worker 결과가 Owner 확인을 기다린다. QA는 통과했지만 QA로 확인할 수 없는 "
+            "Reviewer 항목이 남아 main은 바뀌지 않았다. 남은 항목을 확인한 뒤 Discord에서 "
+            f"/go {task_id} accept 또는 /go {task_id} reject를 보낸다(거절 뒤 "
+            f"/go {task_id} 재시도 또는 /go {task_id} resume). 이 대기에는 /approve, "
+            "revise, recheck를 쓰지 않는다."
+        )
     return {
         "parse_state": "valid",
         "id": task_id,
@@ -2115,6 +2133,27 @@ TASK_FAILURE_SUMMARY_PATTERN = re.compile(
 TASK_FAILURE_OWNER_REVIEW_PATTERN = re.compile(
     r"qa:qa_unverified_owner_review candidate=([0-9a-f]{40}) baseline=([0-9a-f]{40}) attempt=([1-9][0-9]*)"
 )
+# task-0236: shown beside Execution result while a Task waits on the Owner-review record.
+TASK_VIEW_OWNER_REVIEW_WAIT_LABEL = "Owner 확인 대기 (QA 통과, main 불변)"
+
+
+def task_view_owner_review_waiting(
+    status: str, execution: Mapping[str, Any] | None
+) -> bool:
+    """task-0236: a NEEDS_APPROVAL Task waiting on the exact Owner-review record (task-0233).
+
+    The run executed and did not succeed, and the stored summary is the whole record, as the
+    bot's _owner_review_waiting_record reads it. Display only: nothing here changes the Task.
+    """
+
+    return (
+        status == "NEEDS_APPROVAL"
+        and execution is not None
+        and execution["status"] == "failed"
+        and TASK_FAILURE_OWNER_REVIEW_PATTERN.fullmatch(execution["summary"] or "") is not None
+    )
+
+
 # task-0220: a Worker run waiting for the Owner's final approval (claude_worker.py FINAL_REVIEW_RECORD_PATTERN).
 TASK_FINAL_REVIEW_PATTERN = re.compile(
     r"qa:owner_final_review candidate=([0-9a-f]{40}) baseline=([0-9a-f]{40}) attempt=([1-9][0-9]*)"
@@ -3507,11 +3546,12 @@ def preview_task_transition(
         preview["summary"] = snapshot_view["summary"]
         if snapshot_status == "NEEDS_APPROVAL":
             execution = snapshot_view.get("execution")
-            preview["approval_notice"] = (
-                TASK_HOLD_FINAL_REVIEW_NOTICE
-                if execution is not None and TASK_FINAL_REVIEW_PATTERN.fullmatch(execution["summary"] or "")
-                else TASK_HOLD_APPROVAL_NOTICE
-            )
+            if execution is not None and TASK_FINAL_REVIEW_PATTERN.fullmatch(execution["summary"] or ""):
+                preview["approval_notice"] = TASK_HOLD_FINAL_REVIEW_NOTICE
+            elif task_view_owner_review_waiting(snapshot_status, execution):
+                preview["approval_notice"] = TASK_HOLD_OWNER_REVIEW_NOTICE
+            else:
+                preview["approval_notice"] = TASK_HOLD_APPROVAL_NOTICE
     elif action == "resume":
         preview["notice"] = TASK_RESUME_NOTICE
         preview["hold_from"] = snapshot_view["hold_from"]

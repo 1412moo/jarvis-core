@@ -928,6 +928,7 @@ function actionableTaskItemMarkup(item) {
           valid && view.execution
             ? `
               <dt>Execution result</dt><dd>${escapeHtml(view.execution.status || "")}</dd>
+              ${view.execution.wait_label ? `<dt>Waiting for</dt><dd>${escapeHtml(view.execution.wait_label)}</dd>` : ""}
               <dt>Execution summary</dt><dd>${escapeHtml(view.execution.summary || "Not recorded")}</dd>
             `
             : ""

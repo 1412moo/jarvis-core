@@ -2506,6 +2506,50 @@ def _test_task_close() -> None:
             "task-8632-plain.md", task_bytes("task-8632-plain", "NEEDS_APPROVAL").decode("utf-8")
         )
         assert "/go" not in plain_view["next_action"]
+        assert "wait_label" not in (waiting_view["execution"] or {})
+        # task-0236: a run waiting on the Owner-review record (task-0233) names accept and
+        # reject only, and the card labels the wait; the derived status stays "failed".
+        owner_record = f"qa:qa_unverified_owner_review candidate={'a' * 40} baseline={'b' * 40} attempt=2"
+
+        def owner_review_view(task_id: str, status: str, success: str, summary: str) -> dict:
+            return run_web_app.parse_task_view_text(
+                f"{task_id}.md",
+                task_bytes(
+                    task_id, status, "- source_command: `/task`",
+                    "- executed: `true`", f"- success: `{success}`", f"- execution_summary: `{summary}`",
+                ).decode("utf-8"),
+            )
+
+        owner_view = owner_review_view("task-8634-owner-review", "NEEDS_APPROVAL", "false", owner_record)
+        assert owner_view["parse_state"] == "valid", owner_view
+        assert owner_view["execution"] == {
+            "status": "failed",
+            "summary": owner_record,
+            "wait_label": run_web_app.TASK_VIEW_OWNER_REVIEW_WAIT_LABEL,
+        }
+        assert "/go task-8634-owner-review accept" in owner_view["next_action"]
+        assert "/go task-8634-owner-review reject" in owner_view["next_action"]
+        for refused in ("/go task-8634-owner-review revise", "/go task-8634-owner-review recheck"):
+            assert refused not in owner_view["next_action"]
+        assert owner_view["next_action"] != run_web_app.TASK_VIEW_STATUS_RULES["NEEDS_APPROVAL"][2]
+        assert run_web_app.task_failure_guidance(owner_view) is None
+        # Not this wait: another status, a succeeded run, or a record that does not fullmatch.
+        for task_id, status, success, summary in (
+            ("task-8635-owner-failed", "FAILED", "false", owner_record),
+            ("task-8636-owner-success", "NEEDS_APPROVAL", "true", owner_record),
+            ("task-8637-owner-tail", "NEEDS_APPROVAL", "false", f"{owner_record} extra"),
+            ("task-8638-owner-short", "NEEDS_APPROVAL", "false", "qa:qa_unverified_owner_review"),
+        ):
+            other_view = owner_review_view(task_id, status, success, summary)
+            assert other_view["parse_state"] == "valid", other_view
+            assert "wait_label" not in other_view["execution"], task_id
+            assert other_view["next_action"] == run_web_app.TASK_VIEW_STATUS_RULES[status][2], task_id
+        # A FAILED Task stopped before task-0233 keeps its Korean guidance and accept.
+        legacy_guidance = run_web_app.task_failure_guidance(
+            owner_review_view("task-8635-owner-failed", "FAILED", "false", owner_record)
+        )
+        assert legacy_guidance["known"] is True
+        assert any("/go task-8635-owner-failed accept" in option for option in legacy_guidance["options"])
         rejected_record = f"owner:owner_rejected candidate={'a' * 40} baseline={'b' * 40} attempt=1"
         rejected_guidance = run_web_app.task_failure_guidance(
             {"parse_state": "valid", "status": "FAILED", "id": "task-8633-x", "source_command": "/task",
@@ -2905,6 +2949,36 @@ def _test_task_close() -> None:
         assert "- status: `NEEDS_APPROVAL`" in resumed_text
         assert f"- execution_summary: `{final_summary}`" in resumed_text
         assert "hold_from" not in resumed_text
+        # task-0236: Hold on a Worker result waiting on the Owner-review record (task-0233)
+        # names /go accept or reject, never /approve; Hold and Resume keep the record.
+        owner_summary = f"qa:qa_unverified_owner_review candidate={'a' * 40} baseline={'b' * 40} attempt=1"
+        owner_path, _owner_before = write_task(
+            "task-8711-owner-review", "NEEDS_APPROVAL", "- source_command: `/task`",
+            "- executed: `true`", "- success: `false`", f"- execution_summary: `{owner_summary}`",
+        )
+        status, payload = preview({"task_id": "task-8711-owner-review", "action": "hold"})
+        assert status == HTTPStatus.OK, payload
+        assert payload["preview"]["approval_notice"] == run_web_app.TASK_HOLD_OWNER_REVIEW_NOTICE
+        assert "/go accept" in payload["preview"]["approval_notice"]
+        assert "/go reject" in payload["preview"]["approval_notice"]
+        assert "only Discord /approve" not in payload["preview"]["approval_notice"]
+        status, payload = confirm(payload["token"], "HOLD TASK")
+        assert status == HTTPStatus.OK, payload
+        status, payload = preview({"task_id": "task-8711-owner-review", "action": "resume"})
+        assert status == HTTPStatus.OK, payload
+        status, payload = confirm(payload["token"], "RESUME TASK")
+        assert status == HTTPStatus.OK, payload
+        owner_text = owner_path.read_text(encoding="utf-8")
+        assert "- status: `NEEDS_APPROVAL`" in owner_text
+        assert f"- execution_summary: `{owner_summary}`" in owner_text
+        # The same record on a run that succeeded is not this wait: the plain notice stays.
+        write_task(
+            "task-8712-owner-review-success", "NEEDS_APPROVAL", "- source_command: `/task`",
+            "- executed: `true`", "- success: `true`", f"- execution_summary: `{owner_summary}`",
+        )
+        status, payload = preview({"task_id": "task-8712-owner-review-success", "action": "hold"})
+        assert status == HTTPStatus.OK, payload
+        assert payload["preview"]["approval_notice"] == run_web_app.TASK_HOLD_APPROVAL_NOTICE
 
         # task-0218: an ON_HOLD Task closes from the Console too, and the
         # Preview warns that Resume can no longer return it.
@@ -6529,6 +6603,8 @@ def _test_actionable_task_view_vertical_slice() -> None:
         "escapeHtml(action)",
         'escapeHtml(view.execution.status || "")',
         'escapeHtml(view.execution.summary || "Not recorded")',
+        # task-0236: the Owner-review wait label, shown only when the view carries it.
+        "escapeHtml(view.execution.wait_label)",
     ):
         assert escaping_contract in renderer_source
     # task-0155: execution_updated_at is deliberately not displayed.

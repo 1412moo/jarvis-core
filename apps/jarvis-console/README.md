@@ -208,7 +208,8 @@ approve or reject action and no approval queue. Its only transitions that touch
 a Task whose `hold_from` is `NEEDS_APPROVAL` to that status. Neither approves,
 rejects, executes or changes the summary, so a Task that waited for approval
 still reaches execution only through Discord `/approve` (a Worker result waiting
-for final approval: `/go <task-id> accept` or `reject`, task-0220). Hold and Resume are
+for final approval, or on the Owner-review record of task-0233: `/go <task-id> accept`
+or `reject`, task-0220/task-0236). Hold and Resume are
 general transitions (G in `docs/task-0044-audit-hash-chain-design.md` section 3.1),
 not approval transitions, and write no audit entry.
 
@@ -313,6 +314,8 @@ the console. The console may only Hold it (D1 as amended by task-0173). An
 `CLOSED` Task is listed under Closed, after Completed (task-0180).
 
 A Worker run that waits for the Owner's final approval (task-0220) is a `NEEDS_APPROVAL` Task whose Next action names `/go <task-id> accept`, `reject`, `revise <instruction>` and `recheck`; all are sent in Discord.
+
+A Worker run that stopped on Reviewer items QA cannot verify waits in `NEEDS_APPROVAL` too (task-0233), with `executed: true`, `success: false` and the exact `qa:qa_unverified_owner_review candidate=<40hex> baseline=<40hex> attempt=<N>` record as its execution summary. Its card (task-0236) keeps **Execution result** `failed`, adds a **Waiting for** row that names the Owner-review wait, and its Next action (in Korean) names only `/go <task-id> accept` and `/go <task-id> reject` (after a reject, `/go <task-id>` or `resume`); `/approve`, `revise` and `recheck` are not used for this wait. Hold Preview names the same two commands instead of `/approve`.
 
 A Task run by the Worker pipeline also shows its recorded result read-only:
 **Execution result** (`success`, `failed` or `not_executed`, derived from
