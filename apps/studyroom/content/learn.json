@@ -422,5 +422,24 @@
         "answer": 0
       }
     ]
+  },
+  {
+    "id": "learn-local-quiz-progress",
+    "title": "퀴즈 진행률은 브라우저에만 저장된다",
+    "developer_explanation": "학습 진행 상태를 서버에 쓰지 않고 브라우저의 LocalStorage에 저장하면, 서버는 파일을 읽어 보내기만 하는 읽기 전용 구조를 유지할 수 있습니다. 저장 키를 콘텐츠 항목의 id와 문항 번호로 만들면 각 문항의 풀이 결과를 따로 기억할 수 있습니다.",
+    "beginner_explanation": "도서관 문제집을 빌려 풀 때 답을 책에 적지 않고 내 공책에만 적는 것과 같습니다. 문제집은 그대로 남고, 내가 어디까지 풀었는지는 내 공책에만 남습니다.",
+    "jarvis_example": "Studyroom 자신의 apps/studyroom/web/app.js에 있는 handleQuizClick()은 풀이 결과를 `studyroom_quiz_${topicId}_${qIdx}` 키로 LocalStorage에 `answered`, `selected`, `isCorrect` 값과 함께 저장하고 Learn 화면을 다시 그립니다. renderLearn()은 이 키들에서 isCorrect가 참인 문항 수를 세어 '퀴즈 진행률' 배너에 표시하며, '진행률 초기화' 버튼은 확인 창을 거친 뒤 같은 키들을 지웁니다. apps/studyroom/run_web_app.py의 StudyroomHandler는 do_GET만 구현합니다.",
+    "related_recordroom": [],
+    "quiz": [
+      {
+        "question": "Studyroom Learn 탭에서 퀴즈를 풀면 그 결과는 어디에 저장되나요?",
+        "options": [
+          "서버의 content/learn.json 파일에 기록된다",
+          "브라우저 LocalStorage에 studyroom_quiz_<항목 id>_<문항 번호> 키로 저장된다",
+          "서버 메모리에만 잠시 보관된다"
+        ],
+        "answer": 1
+      }
+    ]
   }
 ]

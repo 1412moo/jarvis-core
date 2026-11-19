@@ -78,6 +78,10 @@ def test_json_schemas() -> None:
         assert isinstance(l["quiz"], list) and len(l["quiz"]) > 0, "quiz must be a non-empty list"
         for q in l["quiz"]:
             assert "question" in q and "options" in q and "answer" in q, "quiz item missing fields"
+            assert isinstance(q["options"], list) and len(q["options"]) > 0, f"quiz options must be a non-empty list: {l['id']}"
+            assert isinstance(q["answer"], int) and 0 <= q["answer"] < len(q["options"]), f"quiz answer index out of range: {l['id']}"
+    learn_ids = [l["id"] for l in learn]
+    assert len(learn_ids) == len(set(learn_ids)), "learn ids must be unique (used in quiz storage keys)"
 
     print("  -> All 5 JSON files parsed and schema structure validated.")
 
@@ -127,6 +131,7 @@ def test_web_app_http_server() -> None:
             body = res.read().decode("utf-8")
             assert "Jarvis Studyroom" in body
             assert "app.js" in body
+            assert 'data-tab="learn"' in body, "Learn tab button missing from index.html"
 
         # 2. GET /styles.css
         with urlopen(f"{base_url}/styles.css") as res:
@@ -137,6 +142,18 @@ def test_web_app_http_server() -> None:
         with urlopen(f"{base_url}/app.js") as res:
             assert res.status == 200
             assert "javascript" in res.headers.get("Content-Type", "")
+            js_body = res.read().decode("utf-8")
+            for marker in ("case 'learn'", "renderLearn()", "quiz-btn", "topic.quiz"):
+                assert marker in js_body, f"Learn tab rendering marker missing from app.js: {marker}"
+
+        # 3b. GET /content/learn.json -> new learn item and its quiz are served
+        with urlopen(f"{base_url}/content/learn.json") as res:
+            assert res.status == 200
+            learn_items = json.loads(res.read().decode("utf-8"))
+            new_item = next((t for t in learn_items if t.get("id") == "learn-local-quiz-progress"), None)
+            assert new_item is not None, "learn-local-quiz-progress missing from served learn.json"
+            assert new_item["title"] and new_item["quiz"], "learn-local-quiz-progress must have a title and quiz"
+            assert new_item["quiz"][0]["options"][new_item["quiz"][0]["answer"]], "learn-local-quiz-progress quiz answer must point at an option"
 
         # 4. GET /content/glossary.json
         with urlopen(f"{base_url}/content/glossary.json") as res:
