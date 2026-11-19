@@ -156,6 +156,14 @@ task-0236을 최종 승인해 main에 반영할까요?
 
 Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm해 DONE이 됐다(updated_at `2026-11-19 09:29 UTC`). 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 한 프로세스 안에서 불렀다. `docs/master-plan-history.md` 끝에 이 task 항목을 붙였다. 이 기록과 history 항목을 DONE checkpoint로 브랜치에 커밋한 뒤 로컬 main을 ff-only로 옮긴다. master-plan은 바꾸지 않았다. push와 봇 재시작은 하지 않았다.
 
+## 화면 확인 (DONE 뒤, 2026-11-19)
+
+Owner 지시로 위 Reviewer unverified 5와 QA "확인하지 못한 것"(실제 브라우저의 카드 표시)을 확인했다. 실제 저장소에는 이 대기 상태의 task가 없어, scratchpad의 detached worktree를 main `d0cacb6`에 두고 그 안에만 가짜 기록 `task-9236-owner-review-ui-check`(NEEDS_APPROVAL, `success: false`, owner review 기록)를 만든 뒤 Console을 `--port 8791 --no-browser`로 띄워 앱 내장 브라우저로 봤다.
+
+- 카드: Execution result `failed`, Waiting for "Owner 확인 대기 (QA 통과, main 불변)", Next action은 `/go <id> accept`·`reject`, 거절 뒤 재시도·resume, "/approve, revise, recheck를 쓰지 않는다"까지 그대로 보였다.
+- Hold Task Preview: `TASK_HOLD_OWNER_REVIEW_NOTICE` 문구가 보였다. Confirm은 누르지 않았다.
+- 확인 뒤 서버를 끄고 가짜 기록과 worktree를 지웠다. 실제 기록과 main은 바뀌지 않았다. 최종 승인 대기 카드의 화면은 다시 보지 않았다(smoke로만 확인).
+
 ## Manager 요약
 
 각 행의 "출처" 칸이 인용한 원문 블록의 제목이다. 인용은 그 블록의 문장을 그대로 옮겼고, 해석은 오른쪽 칸에만 적는다.
