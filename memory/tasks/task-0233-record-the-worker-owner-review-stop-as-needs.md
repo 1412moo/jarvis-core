@@ -160,11 +160,31 @@ task-0233을 최종 승인해 main에 반영할까요?
 
 Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm해 DONE이 됐다(updated_at `2026-11-16 15:26 UTC`). 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수(`preview_completion_evidence`·`confirm_completion_evidence`, `preview_task_transition`·`confirm_task_transition`)를 한 프로세스 안에서 불렀다. `docs/master-plan-history.md` 끝에 이 task 항목을 붙였다. 이 기록과 history 항목을 DONE checkpoint로 브랜치에 커밋한 뒤 로컬 main을 ff-only로 옮긴다. master-plan은 바꾸지 않았다. push와 봇 재시작은 하지 않았다. 완료 기준의 실제 봇 다음 unverified 대기 1회는 아직 미확인이며, 봇 재시작 뒤 그 대기가 생기면 결과를 이 기록에 적는다.
 
+## 실사용 확인 (실제 봇, 2026-11-19)
+
+봇 프로세스(`bot_minimal.py`)는 `2026-11-19 11:05:47 +0900`에 시작됐다. 이 task의 DONE checkpoint(`7c857c4`, `2026-11-17 00:27 +0900`)보다 뒤라서 이 task의 코드로 실행 중이며, 이 확인을 위해 재시작하지 않았다. 명령은 모두 Owner가 Discord에서 보냈고, 결과는 Manager가 task 파일의 메타데이터와 Git에서 읽었다.
+
+- 먼저 보낸 `/work Studyroom에 학습 콘텐츠 하나 추가해줘`(`task-0234-studyroom-learn-add`)는 `qa:owner_final_review`(task-0220 최종 승인 대기)로 멈췄다. 이것은 이 task가 확인할 대기가 아니라서 검증으로 세지 않았다. Owner accept로 DONE이 됐다(`47e3e67`, `801c2e1`).
+- 이 대기는 Reviewer의 `unverified` 항목 중 QA 검사로 확인되지 않는 것(`qa: none`)이 남을 때 생긴다. 결함을 만들거나 QA를 우회하지 않고, 요청에 Reviewer와 QA가 확인할 수 없는 실제 확인 항목(웹 화면 표시)을 넣었다.
+
+| 단계 | Owner 명령 | 결과 (task 파일·Git) |
+| --- | --- | --- |
+| 등록 | `/work Studyroom에 학습 콘텐츠 하나 추가하고, Studyroom 웹 화면의 학습 탭에서 새 항목과 퀴즈가 제대로 보이는지도 확인해줘` | `task-0235-studyroom-learn-add-screen-tab-item-quiz` `TODO` |
+| 실행 | `/go task-0235-…` | `DOING` → **`NEEDS_APPROVAL`**(`03:59 UTC`), `executed=true`, `success=false`, 기록과 `error_reason` 모두 `qa:qa_unverified_owner_review candidate=eafe12b8… baseline=801c2e13… attempt=1` |
+| 거절 | `/go task-0235-… reject` | `NEEDS_APPROVAL → FAILED`(`04:13 UTC`), 기록 `owner:owner_rejected candidate=eafe12b8… attempt=1`. main HEAD 그대로(`801c2e1`) |
+| 재시도 | `/go task-0235-…` | 파이프라인 재실행 뒤 다시 **`NEEDS_APPROVAL`**(`04:19 UTC`), 기록 `qa:qa_unverified_owner_review candidate=f7c94c7f… baseline=801c2e13… attempt=2` |
+| 반영 | `/go task-0235-… accept` | `NEEDS_APPROVAL → DONE`(`04:24 UTC`), 기록 `worker candidate f7c94c7 accepted by the Owner after QA, Reviewer not called again`. main에 `f7c94c7`(learn.json +19, run_smoke_tests.py +17)과 기록 커밋 `67548a8` |
+
+- accept 전 Owner 확인 근거: Manager가 scratchpad의 detached worktree를 `f7c94c7`에 두고 HEAD 일치, `git diff --check 801c2e1 f7c94c7` 통과, Studyroom smoke 5/5를 확인했다. 새 항목 `learn-local-quiz-progress`의 코드 서술(LocalStorage 키 `studyroom_quiz_${id}_${qIdx}`, `isCorrect`, 진행률 배너와 초기화 버튼, `StudyroomHandler`는 `do_GET`만)을 `apps/studyroom/web/app.js`와 `run_web_app.py`에서 대조했고 퀴즈 정답이 맞았다. smoke 추가분은 검사를 더하기만 했다. 확인 뒤 worktree를 지웠다. 반영 뒤 main에서도 Studyroom smoke 5/5가 통과했다.
+- 확인한 것: 실제 봇에서 unverified 멈춤이 FAILED가 아니라 `NEEDS_APPROVAL`로 기록되고, reject가 그 대기를 받아 FAILED로 옮기며, 거절 뒤 일반 `/go` 재시도가 다시 이 대기로 들어가고, accept가 이 대기에서 DONE과 main 반영으로 이어진다.
+- 확인하지 못한 것: 대기 중 `/go`·resume과 거절 뒤 accept·두 번째 reject의 거절 경로는 실제 봇에서 시험하지 않았다. Worker smoke(대기 중 명령 거절과 `owner_review_reject_flow`)로만 확인했다. 봇 보고 문구의 선택지 안내(Manager는 Discord 메시지를 보지 못했다), Console 화면의 표시, 실제 브라우저에서의 Studyroom 학습 탭 표시도 확인하지 않았다.
+- push, 봇 재시작, `jarvis.bat` 변경은 하지 않았다. 이 task의 `completion_evidence` 메타데이터는 바꾸지 않았다(이미 기록된 1회 append).
+
 ## 비범위 / 남은 일
 
 - Console이 이 대기를 최종 승인 대기처럼 안내하지 않는다(다음 행동 일반 문구, Hold 안내의 `/approve` 문구). 별도 task 후보.
 - recheck의 미확인 종료는 FAILED 그대로다.
-- 실제 봇에서 다음 unverified 대기 1회가 NEEDS_APPROVAL로 보이는지는 봇 재시작 뒤 Owner가 확인한다.
+- 실제 봇에서 다음 unverified 대기 1회가 NEEDS_APPROVAL로 보이는지: 2026-11-19 실사용 확인 절에서 확인했다(task-0235).
 
 ## Manager 요약
 
