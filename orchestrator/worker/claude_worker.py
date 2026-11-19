@@ -1754,11 +1754,16 @@ def _prepare_final_review(
     baseline: str,
     candidate: str,
     review_text: str,
+    pending: list[str] | None = None,
 ) -> None:
     """task-0220: what the Owner looks at before deciding: the diff, the Reviewer report, the QA checks.
 
     The whole of it goes to a file outside the repository, as a read-only report does. A failure
     here never fails the run: nothing has been integrated, and the candidate stays on its branch.
+
+    task-0237: a qa_unverified_owner_review stop passes its pending entries. The same file is then
+    written as "<name>-owner-review.md" with those entries first, since the Discord reply may
+    shorten or drop them and the task record keeps only the record string.
     """
 
     try:
@@ -1769,10 +1774,19 @@ def _prepare_final_review(
         return
     result.diff_excerpt = diff[:FINAL_REVIEW_DIFF_EXCERPT_CHARS]
     qa_lines = "\n".join(f"- {name_}: {'PASS' if passed else 'FAIL'}" for name_, passed in result.qa_checks.items())
+    kind = "final review" if pending is None else "owner review"
+    owner_items = (
+        ""
+        if pending is None
+        else "## Owner check items (Reviewer unverified, not covered by a QA check)\n\n"
+        + "".join(f"{number}. {entry}\n" for number, entry in enumerate(pending, start=1))
+        + "\n"
+    )
     text = (
-        f"# {result.task_id} final review\n\n"
+        f"# {result.task_id} {kind}\n\n"
         f"- Owner request: {request}\n- candidate: {candidate}\n- baseline: {baseline}\n"
         f"- branch: {result.branch}\n- worktree: {result.worktree}\n\n"
+        f"{owner_items}"
         f"## Changed files\n\n{result.diff_stat}\n\n"
         f"## Reviewer ({result.reviewer_verdict})\n\n{review_text}\n\n"
         f"## QA\n\n{qa_lines}\n- tests: {result.test_summary}\n\n"
@@ -1781,7 +1795,7 @@ def _prepare_final_review(
     try:
         _ensure_outside_repo(REPORT_DIR, repo_root)
         REPORT_DIR.mkdir(parents=True, exist_ok=True)
-        target = REPORT_DIR / f"{name}-final-review.md"
+        target = REPORT_DIR / f"{name}-{kind.replace(' ', '-')}.md"
         target.write_text(text, encoding="utf-8")
         result.review_path = str(target)
     except (OSError, StageFailure) as exc:
@@ -2103,6 +2117,8 @@ def _run_pipeline(
         if pending:
             # task-0151: the record names the exact candidate, so `/go <id> accept` can find it again.
             failure_record = owner_review_record(candidate, baseline, attempt)
+            # task-0237: the entries the Owner must check also go to a file outside the repository.
+            _prepare_final_review(result, repo_root, name, request, baseline, candidate, review_text, pending)
             raise StageFailure("qa", "qa_unverified_owner_review", " | ".join(pending)[:300])
 
         # 10. task-0220: stop for the Owner's final approval. The candidate stays on its attempt
@@ -2334,6 +2350,8 @@ def _recheck_candidate(
         pending = unverified_pending(result.reviewer_unverified)
         if pending:
             ended = owner_review_record(candidate, baseline, parsed[2])
+            # task-0237: as on a first run, the entries also go to the owner review file.
+            _prepare_final_review(result, repo_root, name, full_request, baseline, candidate, review_text, pending)
             raise StageFailure("qa", "qa_unverified_owner_review", " | ".join(pending)[:300])
         if _changed_paths(worktree):
             raise StageFailure("qa", "qa_failed", "the QA run left changes in the attempt worktree")

@@ -453,6 +453,8 @@ worktree를 지운다. 결과는 채널에 "검증 안 된 Worker 답"으로 보
    대기와 같이 `DOING→NEEDS_APPROVAL`과 한 번의 원자적 쓰기로 적용한다(task-0233, 그 전에 이 기록으로 멈춘 task와 recheck가 미확인 항목으로 끝난 task(task-0151)는 FAILED로 남는다).
    이 대기도 `/go`·`resume`·`recover`·`/approve`를 받지 않고 12항의 accept와 거절만 받으며, 다시 하려면 거절한 뒤 `/go`나 `resume`이다.
    `revise`와 `recheck`는 최종 승인 대기 기록에만 한다.
+   이 멈춤(recheck가 미확인 항목으로 끝난 경우 포함)의 보고에는 저장소 밖 검토 파일(`%LOCALAPPDATA%\jarvis-core\reports\<attempt>-owner-review.md`,
+   확인 항목 전체·Reviewer 보고·QA·전체 diff)의 경로가 들어간다. 파일을 쓰지 못해도 멈춤과 기록은 같다(task-0237).
    `unverified` 필드가 없거나 `[]`도 `- {...}` 항목 목록도 아니면
    분류할 수 없는 항목이 있는 것으로 보고 같이 멈춘다. 모든 항목이 확인돼도 파이프라인은 반영하지 않고 Owner 최종 승인을
    기다린다(task-0220). `/go`는 실행 승인이고 main 반영 승인이 아니다. 실행 기록은

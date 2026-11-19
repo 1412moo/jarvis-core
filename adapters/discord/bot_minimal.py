@@ -3708,6 +3708,13 @@ def _format_work_reply(result: dict[str, Any]) -> str:
         lines.append("- Reviewer 지적이 변경 파일과 무관해 Worker가 고칠 수 없습니다. Owner 결정이 필요합니다.")
     if result.get("reason") == "qa_unverified_owner_review":
         pending_at = len(lines)
+        # task-0237: the whole entries, the Reviewer report, QA and the diff, outside the repository.
+        review_path = str(result.get("review_path") or "")
+        lines.append(
+            f"- 확인 항목 전체·Reviewer 보고·QA·diff: {review_path}"
+            if review_path
+            else "- 확인 항목 파일을 저장하지 못했습니다. candidate 브랜치에서 확인하세요."
+        )
     if result.get("stage") == "checkpoint" and result.get("read_only"):
         lines.append("- 기록 단계에서 실패했습니다. 확인이 필요합니다. 반영할 변경은 없고 push도 없습니다.")
     elif result.get("stage") == "checkpoint":

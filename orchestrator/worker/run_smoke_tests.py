@@ -1391,6 +1391,12 @@ def revise_recheck_flow(bot, clone: Path, status_of) -> None:
     check("recheck: that FAILED record is still the accept record and is not a NEEDS_APPROVAL wait",
           bot._accept_record(unverified_path, "FAILED") == bot._owner_review_record(unverified_path)
           and bot._owner_review_waiting_record(unverified_path) is None and stopped.get("owner_review_waiting") is False)
+    # task-0237: a recheck that stops on unverified entries writes the owner review file too.
+    recheck_review = Path(str(stopped.get("review_path") or ""))
+    check("recheck: the unverified stop writes the owner review file with its entries, and the reply names it",
+          recheck_review.name.endswith("-owner-review.md") and recheck_review.is_file()
+          and "the new term matches" in recheck_review.read_text(encoding="utf-8")
+          and str(recheck_review) in bot._format_reply(stopped), str(recheck_review))
 
     # A resumed attempt keeps the Owner's instructions.
     carried_id, _carried_first = waiting_task("Studyroom glossary에 이어가기 용어 추가")
@@ -3708,6 +3714,14 @@ def owner_review_replies(results: dict[str, dict]) -> None:
               "Studyroom smoke tests" not in reply and "확인 대기 2/" not in reply, reply)
         check(f"owner review reply: {mode} offers /go <id> accept (task-0151)",
               f"· `/go {results[mode]['task_id']} accept` 확인을 마친 candidate 반영 · `/status " in reply, reply)
+        # task-0237: the reply names the owner review file that holds every entry.
+        check(f"owner review reply: {mode} names the owner review file",
+              bool(results[mode]["review_path"])
+              and f"- 확인 항목 전체·Reviewer 보고·QA·diff: {results[mode]['review_path']}" in reply, reply)
+    unsaved = bot._format_reply(dict(results["unverifiednone"], review_path=""))
+    check("owner review reply: without a file it says so and keeps the entries and the choices",
+          "- 확인 항목 파일을 저장하지 못했습니다. candidate 브랜치에서 확인하세요." in unsaved
+          and "- 확인 대기 1/1: {item: the new term matches" in unsaved and "확인을 마친 candidate 반영" in unsaved, unsaved)
     for mode in ("nounverified", "badunverified"):
         reply = bot._format_reply(results[mode])
         check(f"owner review reply: {mode} explains the unreadable field",
@@ -3735,12 +3749,14 @@ def owner_review_replies(results: dict[str, dict]) -> None:
         return line.startswith(("- 확인 대기", "- 외 ")) or ("개 검사는 모두 통과했지만" in line and line.startswith("- QA "))
 
     # task-0151 repair 1: the accept choice is placed first, so the count-line regime starts earlier.
-    counted = bot._format_reply(dict(many, worktree="C:/" + "w" * 560))
+    # task-0237: the review file line is a fixed line of this reply, so the regimes start that much earlier.
+    path_line = len(f"- 확인 항목 전체·Reviewer 보고·QA·diff: {many['review_path']}") + 1
+    counted = bot._format_reply(dict(many, worktree="C:/" + "w" * (560 - path_line)))
     check("owner review reply: past the minimum width only the count line stays, within 2000",
           len(counted) <= 2000 and "- 확인 대기 12건: Discord 메시지 길이 제한으로 항목 내용을 생략했습니다" in counted
           and "확인 대기 1/12" not in counted and "- 외 " not in counted and "개 검사는 모두 통과했지만" in counted,
           f"{len(counted)}:{counted[-400:]}")
-    bare = bot._format_reply(dict(many, worktree="C:/" + "w" * 700))
+    bare = bot._format_reply(dict(many, worktree="C:/" + "w" * (700 - path_line)))
     check("owner review reply: when even the count line does not fit, no owner review line is added",
           len(bare) <= 2000 and not any(owner_review_part(line) for line in bare.splitlines()), f"{len(bare)}")
     overflow = [length for length in range(0, 2001, 25)
@@ -4318,7 +4334,29 @@ def main() -> int:
             check(f"qa pairing: {mode} failure record names candidate, baseline and attempt (task-0151)", bool(calls)
                   and calls[-1][1] == claude_worker.owner_review_record(r.candidate, r.baseline, attempt_of(f"task-8000-{mode}", r.branch)),
                   calls[-1][1] if calls else "")
+            # task-0237: the entries the Owner must check also go to a file outside the repository.
+            review = Path(r.review_path).read_text(encoding="utf-8") if r.review_path else ""
+            check(f"owner review file: {mode} writes <name>-owner-review.md with the pending entry first",
+                  r.review_path.endswith(f"{Path(r.worktree).name}-owner-review.md")
+                  and review.startswith(f"# task-8000-{mode} owner review\n")
+                  and "## Owner check items (Reviewer unverified, not covered by a QA check)\n\n1. {item: the new term matches" in review
+                  and "Studyroom smoke tests" not in review.split("## Changed files", 1)[0]
+                  and review.index("## Owner check items") < review.index("## Changed files")
+                  and all(part in review for part in ("## Reviewer (PASS)", "## QA", "## Diff", "diff --git"))
+                  and not Path(r.review_path).with_name(f"{Path(r.worktree).name}-final-review.md").exists()
+                  and not Path(r.review_path).resolve().is_relative_to(clone.resolve()), r.review_path)
             owner_review_results[mode] = {"result_type": "work_result", **r.to_dict()}
+        # task-0237: a file that cannot be written never changes the stop.
+        real_report_dir = claude_worker.REPORT_DIR
+        claude_worker.REPORT_DIR = Path(__file__)  # an existing file: the report folder cannot be made
+        try:
+            r, calls, before, after = run_case("unverifiednofile", clone, worktrees, worker="ok", review="unverifiednone")
+        finally:
+            claude_worker.REPORT_DIR = real_report_dir
+        check("owner review file: a file that cannot be written leaves the stop, its record and main as they were",
+              (not r.ok) and r.reason == "qa_unverified_owner_review" and r.review_path == "" and before == after
+              and bool(calls) and calls[-1][1] == claude_worker.owner_review_record(r.candidate, r.baseline, attempt_of("task-8000-unverifiednofile", r.branch)),
+              f"{r.reason}:{r.review_path}")
         # task-0148 repair 2: a missing or malformed field is unclassifiable, never "no entries".
         for mode in ("nounverified", "badunverified"):
             r, calls, before, after = run_case(mode, clone, worktrees, worker="ok", review=mode)
