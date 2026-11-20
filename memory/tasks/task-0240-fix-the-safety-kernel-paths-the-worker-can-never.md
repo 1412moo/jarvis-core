@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-20 14:24 UTC`
-- updated_at: `2026-11-20 15:42 UTC`
+- updated_at: `2026-11-20 15:57 UTC`
 - summary: `Worker가 앱 폴더 밖을 못 고치는 것은 작업 종류 허용 경로 덕분일 뿐, 파이프라인 자신과 그 권한·검사 파일을 막는 별도 목록이 없었다. 안전 핵심 경로 목록(SAFETY_KERNEL_PATHS)을 코드에 두고, Worker 범위 검사·QA·Policy Gate가 작업 종류와 관계없이 이 경로의 수정을 막게 하며, validator가 최소 목록·SOP §10.1 행·허용 경로 겹침을 검사한다.`
 - source_command: `Owner 지시: Core Development Automation 설계 보고의 첫 구현 후보(안전 핵심 목록 고정) 진행 (Claude Code 세션)`
 
@@ -14,7 +14,7 @@
 | 항목 | 값 |
 | --- | --- |
 | baseline | `5bb859af9a4c19142314fdddf416a0248f122398` (등록 시점 main HEAD. origin/main보다 7커밋 앞, push 없음) |
-| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=0` (SOP §5 기본값) |
+| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=1` (SOP §5 기본값. Reviewer minor로 repair 1회) |
 | 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0240-safety-kernel`, 브랜치 `work/task-0240-safety-kernel`. main 체크아웃은 그대로 둔다 |
 
 ## Owner 결정 (원문, 설계 원칙)
@@ -130,6 +130,10 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 | A21 | Owner 결정 (원문, 범위 질문) | "새 검사를 넣기 위해 보고서의 변경 파일 목록에 Worker smoke 파일(orchestrator/worker/run_smoke_tests.py)을 더해도 될까요?" | A23 답의 질문 |
 | A22 | Owner 결정 (원문, 범위 질문) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
 | A23 | Owner 결정 (원문, 범위 질문) | "더해도 돼 (Recommended)" | `orchestrator/worker/run_smoke_tests.py`에 새 검사만 더했고 기존 검사는 바꾸지 않았다 |
+| A24 | Owner 결정 (원문, 구현 승인) | "질문 바로 앞의 설계 보고는 첫 구현 task를 "안전 핵심 목록 고정"(로드맵 1단계)으로 제안했다." | A15가 승인한 제안. 로드맵 1단계만이고 2~6단계는 범위 밖이다 |
+| A25 | Owner 결정 (원문, 구현 승인) | "내용은 어떤 작업 종류가 생겨도 Worker가 안전 핵심 경로를 못 고치게 하고, Policy Gate가 그 경로를 forbidden으로 판정하며, validator가 목록이 줄지 않았는지 검사하고, 목록 변경은 수동 SOP로만 하는 것이다." | 네 조건 모두 충족. ① `_scope_violations`가 작업 종류와 관계없이 거절(Worker·resume·accept·QA). ② Policy Gate edit 하위 작업 forbidden(`safety_kernel`). ③ validator `safety_kernel_required`·`safety_kernel_parity`·`safety_kernel_overlap`과 음성 검사 4개. ④ 목록 변경은 수동 SOP로만: SOP §10.1 행에 "목록은 수동 SOP로만 바꾼다"를 적었고, 목록·validator·SOP가 모두 안전 핵심 안이라 Worker 실행으로는 바꿀 수 없으며 validator가 최소 목록 축소를 잡는다 |
+| A26 | Owner 결정 (원문, 구현 승인) | "예상 변경 파일은 `orchestrator/worker/claude_worker.py`(목록), `orchestrator/worker/policy_gate.py`, `scripts/validate_multi_agent_sop.py`, SOP §10.1이고, 테스트는 Worker smoke, validator, Policy Gate 검사, Owner 결정은 목록 범위였다." | 변경 파일은 이 넷과 범위 질문으로 더한 smoke 파일, 이 기록뿐이다. 목록 범위는 A19로 정했다 |
+| A27 | Owner 결정 (원문, 구현 승인) | "새 자동화는 만들지 않는다." | 새 자동 실행·스케줄·queue는 없다(A6) |
 
 ## Self-review
 
@@ -140,3 +144,11 @@ Owner가 worktree에서 `/jarvis-self-review task-0240-fix-the-safety-kernel-pat
 3. Manager 요약의 표시 줄 행 규칙이 블록마다 달랐고 번호(A14-1)가 불규칙했다. 고침: 두 블록 모두 `[Manager 질문]`·`[Owner 답]` 표시 줄 행을 두고 "조건 없음"으로 채웠으며 A1~A23으로 번호를 다시 매겼다.
 
 고친 뒤 SOP validator PASS, Worker smoke `total=844 failed=0`(같은 46자 임시 보고 경로, 실제 reports 폴더 140개 그대로), preflight `--require-quotes` PASS.
+
+## Reviewer (candidate `fe191bf7b1bd7c47ca84fdb3b5bb733c4828f179`)
+
+FINDINGS(minor 1): 구현 승인 블록 아래 문단의 조건 "목록 변경은 수동 SOP로만"이 Manager 요약에 없었다(코드·SOP에는 반영). 고침: 그 문단의 네 문장을 A24~A27로 인용하고 충족 근거를 적었다.
+
+## Repair 1
+
+위 1건을 task 기록만 고쳐 처리했다(`repair_count=1`). 코드·SOP·smoke는 바뀌지 않았다. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
