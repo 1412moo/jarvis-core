@@ -2,11 +2,12 @@
 
 - id: `task-0240-fix-the-safety-kernel-paths-the-worker-can-never`
 - title: `Fix the safety kernel paths the Worker can never change`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-20 14:24 UTC`
-- updated_at: `2026-11-20 15:57 UTC`
+- updated_at: `2026-11-20 16:30 UTC`
 - summary: `Worker가 앱 폴더 밖을 못 고치는 것은 작업 종류 허용 경로 덕분일 뿐, 파이프라인 자신과 그 권한·검사 파일을 막는 별도 목록이 없었다. 안전 핵심 경로 목록(SAFETY_KERNEL_PATHS)을 코드에 두고, Worker 범위 검사·QA·Policy Gate가 작업 종류와 관계없이 이 경로의 수정을 막게 하며, validator가 최소 목록·SOP §10.1 행·허용 경로 겹침을 검사한다.`
+- completion_evidence: `candidate 250bb1e77a2f686e213dd2de46d3e562166c6fa0 (repair 1): Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Radar, Studyroom and Research Council smoke, no-secrets, Worker smoke 844/0 with a temporary report folder); Owner final approval`
 - source_command: `Owner 지시: Core Development Automation 설계 보고의 첫 구현 후보(안전 핵심 목록 고정) 진행 (Claude Code 세션)`
 
 ## 기준선
@@ -134,6 +135,10 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 | A25 | Owner 결정 (원문, 구현 승인) | "내용은 어떤 작업 종류가 생겨도 Worker가 안전 핵심 경로를 못 고치게 하고, Policy Gate가 그 경로를 forbidden으로 판정하며, validator가 목록이 줄지 않았는지 검사하고, 목록 변경은 수동 SOP로만 하는 것이다." | 네 조건 모두 충족. ① `_scope_violations`가 작업 종류와 관계없이 거절(Worker·resume·accept·QA). ② Policy Gate edit 하위 작업 forbidden(`safety_kernel`). ③ validator `safety_kernel_required`·`safety_kernel_parity`·`safety_kernel_overlap`과 음성 검사 4개. ④ 목록 변경은 수동 SOP로만: SOP §10.1 행에 "목록은 수동 SOP로만 바꾼다"를 적었고, 목록·validator·SOP가 모두 안전 핵심 안이라 Worker 실행으로는 바꿀 수 없으며 validator가 최소 목록 축소를 잡는다 |
 | A26 | Owner 결정 (원문, 구현 승인) | "예상 변경 파일은 `orchestrator/worker/claude_worker.py`(목록), `orchestrator/worker/policy_gate.py`, `scripts/validate_multi_agent_sop.py`, SOP §10.1이고, 테스트는 Worker smoke, validator, Policy Gate 검사, Owner 결정은 목록 범위였다." | 변경 파일은 이 넷과 범위 질문으로 더한 smoke 파일, 이 기록뿐이다. 목록 범위는 A19로 정했다 |
 | A27 | Owner 결정 (원문, 구현 승인) | "새 자동화는 만들지 않는다." | 새 자동 실행·스케줄·queue는 없다(A6) |
+| A28 | Owner 결정 (원문, 최종 승인) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A29 | Owner 결정 (원문, 최종 승인) | "task-0240을 최종 승인할까요, 아니면 보류할까요?" | A31 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A30 | Owner 결정 (원문, 최종 승인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A31 | Owner 결정 (원문, 최종 승인) | "승인" | 최종 승인. DONE 처리와 main ff-only 반영을 한다. history 한 줄, push, 봇 재시작은 포함하지 않는다 |
 
 ## Self-review
 
@@ -152,3 +157,33 @@ FINDINGS(minor 1): 구현 승인 블록 아래 문단의 조건 "목록 변경�
 ## Repair 1
 
 위 1건을 task 기록만 고쳐 처리했다(`repair_count=1`). 코드·SOP·smoke는 바뀌지 않았다. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+
+## Reviewer 결과 (candidate `250bb1e77a2f686e213dd2de46d3e562166c6fa0`)
+
+verdict PASS, findings 없음, self_deviations 없음. 이 절부터 아래 Complete 절까지는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다. Reviewer unverified(validator와 음성 검사, Worker smoke, Discord self-check, check_no_secrets와 `git diff --check`, Console·앱 smoke)는 아래 QA에서 실행해 확인했다. 저장소 밖 실행 기록(Console Start, self-review 실행)은 git으로 확인할 수 없는 항목으로 남는다.
+
+## QA 결과 (candidate `250bb1e77a2f686e213dd2de46d3e562166c6fa0`)
+
+- scratchpad의 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 실행 전 작업 트리 깨끗(ignored 포함), baseline 대비 변경 파일 6개(범위 owned 행 안), `jarvis.bat` 트리에 없음. QA worktree는 지웠다.
+- `git diff --check` 통과, 사전 점검 `--require-quotes` PASS, SOP validator PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, Research Council smoke rc=0, `check_no_secrets.py` PASS, Worker smoke `total=844 failed=0`.
+- Worker smoke는 `JARVIS_REPORT_DIR`와 `JARVIS_USAGE_LOG`를 46자 임시 경로로 돌려 실행했다. 실제 reports 폴더는 실행 전후 140개로 같았고 임시 폴더는 지웠다.
+- 실행 뒤 QA worktree에 ignored `apps/research-council/artifacts/`(Research Council smoke 산출물)만 생겼고 worktree와 함께 지웠다.
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(SOP §10.1 행이 candidate에 들어 있다).
+- 확인하지 못한 것: 실제 봇에서의 동작(봇 재시작 뒤 적용된다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0240을 최종 승인할까요, 아니면 보류할까요?
+
+[Owner 답]
+승인
+```
+
+history 한 줄은 승인 범위에 없어 넣지 않았다(질문 앞 보고에서 기본값으로 밝혔다).
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan-history.md`는 바꾸지 않았다. push와 봇 재시작은 하지 않는다.
