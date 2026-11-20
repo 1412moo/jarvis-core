@@ -137,6 +137,26 @@ DOCUMENT_PATHS = (
 WORKER_PATH = "orchestrator/worker/claude_worker.py"
 WRITER_PATH = "orchestrator/discord-intake/task_file_writer.py"
 CODE_PATHS = (WORKER_PATH, WRITER_PATH)
+# task-0240: the minimum safety kernel. The Worker's SAFETY_KERNEL_PATHS must hold every entry here, so
+# a candidate that drops one fails this validator even if it also edits SOP section 10.1 to match.
+SAFETY_KERNEL_REQUIRED = (
+    ".claude/agents/",
+    ".claude/skills/",
+    ".codex/agents/",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "adapters/discord/bot_minimal.py",
+    "docs/codex-operating-rules.md",
+    "docs/jarvis-multi-agent-sop-v0.1.md",
+    "docs/master-plan.md",
+    "docs/task-model.md",
+    "orchestrator/worker/",
+    "scripts/check_no_secrets.py",
+    "scripts/check_summary_quotes.py",
+    "scripts/check_task_record.py",
+    "scripts/commit_candidate.py",
+    "scripts/validate_multi_agent_sop.py",
+)
 
 MAP_AREAS = (
     "에이전트 행동 규칙",
@@ -1063,6 +1083,40 @@ def _validate_pipeline_parity(sources: dict[str, str], errors: list[str]) -> Non
             unseen.discard("PROTECTED_PATHS")
     for name in sorted(unseen):
         _error(errors, "pipeline_scope_parity", f"section 10.1 has no row for {name}")
+    _validate_safety_kernel(tree, scope, kinds, errors)
+
+
+def _validate_safety_kernel(
+    tree: ast.Module, scope: str, kinds: list[dict[str, str | None]], errors: list[str]
+) -> None:
+    """task-0240: SAFETY_KERNEL_PATHS holds the required minimum, SOP section 10.1 states exactly the
+    code's list, and no work kind's allowed path lies inside the kernel."""
+
+    node = _module_constant(tree, "SAFETY_KERNEL_PATHS")
+    elements = node.elts if isinstance(node, (ast.Tuple, ast.List, ast.Set)) else []
+    kernel = {elt.value for elt in elements if isinstance(elt, ast.Constant) and isinstance(elt.value, str)}
+    missing = sorted(set(SAFETY_KERNEL_REQUIRED) - kernel)
+    if not kernel or missing:
+        _error(errors, "safety_kernel_required", f"{WORKER_PATH} SAFETY_KERNEL_PATHS lacks {missing!r}")
+    stated: set[str] | None = None
+    for row in _table_rows(scope)[1:]:
+        if "`SAFETY_KERNEL_PATHS`" in " ".join(row[2:]):
+            stated = set(re.findall(r"`([^`]+)`", row[1] if len(row) > 1 else ""))
+    if stated is None:
+        _error(errors, "safety_kernel_parity", "section 10.1 has no row for SAFETY_KERNEL_PATHS")
+    elif stated != kernel:
+        _error(
+            errors,
+            "safety_kernel_parity",
+            f"only in code {sorted(kernel - stated)!r}, only in section 10.1 {sorted(stated - kernel)!r}",
+        )
+    for kind in kinds:
+        prefix = (kind.get("allowed_prefix") or "").lower()
+        for entry in sorted(kernel):
+            folded = entry.lower()
+            inside = prefix.startswith(folded) if folded.endswith("/") else prefix == folded
+            if prefix and inside:
+                _error(errors, "safety_kernel_overlap", f"{kind.get('name')} allowed_prefix {prefix!r} is inside {entry!r}")
 
 
 def _work_kinds(tree: ast.Module) -> list[dict[str, str | None]]:
@@ -1427,6 +1481,34 @@ def _run_negative_mutation_checks(
             'allowed_prefix="apps/daily-ai-radar/",',
             'allowed_prefix="apps/",',
             "pipeline_scope_parity",
+        ),
+        (
+            "safety_kernel_entry_dropped_in_code",
+            WORKER_PATH,
+            '"scripts/check_task_record.py",',
+            "",
+            "safety_kernel_required",
+        ),
+        (
+            "safety_kernel_folder_dropped_in_code",
+            WORKER_PATH,
+            '"orchestrator/worker/",',
+            "",
+            "safety_kernel_required",
+        ),
+        (
+            "safety_kernel_entry_dropped_in_sop",
+            SOP_PATH,
+            "`orchestrator/worker/`, ",
+            "",
+            "safety_kernel_parity",
+        ),
+        (
+            "safety_kernel_kind_prefix_inside",
+            WORKER_PATH,
+            'allowed_prefix="apps/daily-ai-radar/",',
+            'allowed_prefix="orchestrator/worker/radar/",',
+            "safety_kernel_overlap",
         ),
         (
             "pipeline_kind_test_changed_in_sop",

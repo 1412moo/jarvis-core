@@ -2195,6 +2195,42 @@ def goal_flow(bot, clone: Path) -> None:
     read_only, _ = goal_plan._parse_task(goal_task("T1", mode="read_only", paths=["docs/master-plan.md"]),
                                          {k.name for k in claude_worker.WORK_KINDS})
     check("gate: a read-only sub-task may read outside its kind's path", policy_gate.judge_task(read_only).verdict == "auto")
+    # task-0240: an edit sub-task naming a safety-kernel path, a folder that holds one or a wildcard over one
+    # is forbidden whatever its kind; a read-only one is not, and a path next to the kernel is not.
+    kernel_edits = {path: verdict_of(paths=[path]) for path in (
+        "orchestrator/worker/claude_worker.py", "orchestrator/worker/", "Orchestrator/Worker/policy_gate.py",
+        "adapters/discord/bot_minimal.py", ".claude/agents/reviewer.md", ".claude/skills/x/SKILL.md",
+        ".codex/agents/reviewer.toml", "AGENTS.md", "claude.md", "docs/jarvis-multi-agent-sop-v0.1.md",
+        "docs/master-plan.md", "scripts/validate_multi_agent_sop.py", "scripts/commit_candidate.py",
+        "scripts/", "docs/", "orchestrator/", ".claude/", "scripts/*.py", "*", ".", "./")}
+    check("gate: an edit sub-task naming a safety-kernel path or a folder that holds one is forbidden (task-0240)",
+          all(v.verdict == "forbidden" and any(r.startswith("safety_kernel:") for r in v.reasons)
+              for v in kernel_edits.values()),
+          str({p: (v.verdict, v.reasons) for p, v in kernel_edits.items() if v.verdict != "forbidden"}))
+    near_kernel = {path: verdict_of(paths=[path]).verdict for path in (
+        "docs/README.md", "docs/master-plan-history.md", "scripts/new_tool.py", "orchestrator/workerx/a.py")}
+    read_kernel, _ = goal_plan._parse_task(goal_task("T1", mode="read_only", paths=["orchestrator/worker/"]),
+                                           {k.name for k in claude_worker.WORK_KINDS})
+    check("gate: a path next to the safety kernel and a read-only kernel read are not forbidden (task-0240)",
+          all(v == "needs_owner" for v in near_kernel.values()) and policy_gate.judge_task(read_kernel).verdict == "auto",
+          str(near_kernel))
+    check("gate: the safety-kernel reason has a Korean label (task-0240)",
+          policy_gate.reason_label("safety_kernel:AGENTS.md") == "안전 핵심 경로(task-0240) (AGENTS.md)")
+    # task-0240: the pipeline's own scope check refuses a kernel path even for a kind whose path holds it.
+    wide_kind = claude_worker.WorkKind(name="wide_test", markers=(), allowed_prefix="", test_script="x.py",
+                                       commit_scope="x", prompt_note="")
+    token = claude_worker._ACTIVE_WORK_KIND.set(wide_kind)
+    try:
+        wide_violations = claude_worker._scope_violations([
+            "orchestrator/worker/claude_worker.py", "AGENTS.md", "SCRIPTS/check_task_record.py", ".claude/agents/reviewer.md",
+            "apps/jarvis-console/web/app.js", "docs/master-plan-history.md"])
+    finally:
+        claude_worker._ACTIVE_WORK_KIND.reset(token)
+    check("pipeline: the scope check refuses a safety-kernel path even when the kind's path holds it (task-0240)",
+          wide_violations == ["orchestrator/worker/claude_worker.py", "AGENTS.md", "SCRIPTS/check_task_record.py",
+                              ".claude/agents/reviewer.md"], str(wide_violations))
+    check("pipeline: no registered kind's allowed path lies inside the safety kernel (task-0240)",
+          not [k.name for k in claude_worker.WORK_KINDS if claude_worker.in_safety_kernel(k.allowed_prefix)])
     chained = goal_plan.parse_goal_answer(goal_answer([
         goal_task("T1", worker_request="오래된 항목을 삭제한다"),
         goal_task("T2", depends_on=["T1"]),

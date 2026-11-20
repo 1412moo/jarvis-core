@@ -163,6 +163,50 @@ PROTECTED_PATHS = frozenset({
     "apps/research-council/research_council/llm_advisor.py",
     "apps/research-council/.env.example",
 })
+# task-0240: the safety kernel. These are the files that define the pipeline itself, its permissions
+# and its checks (the Worker, lead and Policy Gate code, the bot, the agent definitions and skills, the
+# SOP checkers and the rule documents). No Worker run may change one, whatever kind it runs as and even
+# if a later kind's allowed path would contain it. An entry ending in "/" covers everything under it.
+# The list changes only through the manual SOP; scripts/validate_multi_agent_sop.py checks it against
+# SOP section 10.1 and against its own required minimum.
+SAFETY_KERNEL_PATHS = (
+    ".claude/agents/",
+    ".claude/skills/",
+    ".codex/agents/",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "adapters/discord/bot_minimal.py",
+    "docs/codex-operating-rules.md",
+    "docs/jarvis-multi-agent-sop-v0.1.md",
+    "docs/master-plan.md",
+    "docs/task-model.md",
+    "orchestrator/worker/",
+    "scripts/check_no_secrets.py",
+    "scripts/check_summary_quotes.py",
+    "scripts/check_task_record.py",
+    "scripts/commit_candidate.py",
+    "scripts/validate_multi_agent_sop.py",
+)
+
+
+def in_safety_kernel(path: str) -> bool:
+    """task-0240: whether a repository-relative path is a safety-kernel file or lies under a kernel folder.
+
+    Compared case-folded with "\\" read as "/", since Windows names a file in any letter case."""
+
+    folded = path.replace("\\", "/").lower()
+    while folded.startswith("./"):
+        folded = folded[2:]
+    for entry in SAFETY_KERNEL_PATHS:
+        kernel = entry.lower()
+        if kernel.endswith("/"):
+            if folded.startswith(kernel) or folded == kernel.rstrip("/"):
+                return True
+        elif folded == kernel:
+            return True
+    return False
+
+
 # The kind of the run in progress; run_pipeline and accept_candidate set it, everything else reads it.
 _ACTIVE_WORK_KIND: contextvars.ContextVar[WorkKind] = contextvars.ContextVar(
     "jarvis_active_work_kind", default=DEFAULT_WORK_KIND
@@ -919,7 +963,11 @@ def _scope_violations(paths: list[str]) -> list[str]:
     return [
         p
         for p in paths
-        if p in PROTECTED_PATHS or not p.startswith(_active_kind().allowed_prefix) or ".." in p.split("/")
+        # task-0240: a safety-kernel file is refused even inside the kind's allowed path.
+        if p in PROTECTED_PATHS
+        or in_safety_kernel(p)
+        or not p.startswith(_active_kind().allowed_prefix)
+        or ".." in p.split("/")
     ]
 
 

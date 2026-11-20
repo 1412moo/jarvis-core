@@ -6,7 +6,8 @@ Each sub-task gets one of three verdicts:
   master-plan's locked features still apply; turning it into a permission is an Owner decision).
 - needs_owner: the Owner must decide before the sub-task could start.
 - forbidden: the Worker pipeline must never do it. These are the pipeline's existing hard refusals:
-  a protected path, an .env file, git internals, or a path outside the repository.
+  a protected path, an .env file, git internals, a path outside the repository, or (task-0240) an
+  edit sub-task naming a safety-kernel path (claude_worker.SAFETY_KERNEL_PATHS) or a folder that holds one.
 
 The lead's own words count only in one direction. Its risk "high" and its owner_decision can make a
 verdict stricter; nothing the lead says can make one looser. The text checks are fixed lists. They are
@@ -163,6 +164,31 @@ def _is_protected(path: str) -> bool:
     return "/".join(parts) in {protected.lower() for protected in claude_worker.PROTECTED_PATHS}
 
 
+def _touches_safety_kernel(path: str) -> bool:
+    """task-0240: a safety-kernel file, a path under a kernel folder, or a folder or wildcard that
+    could hold a kernel entry, such as `scripts/`, `docs/`, `orchestrator/` or `scripts/*.py`. Unlike a
+    protected file, a folder that holds a kernel entry is forbidden too, the repository root (`.`)
+    included: a sub-task naming it plans kernel work."""
+
+    if claude_worker.in_safety_kernel(path):
+        return True
+    folded = path.replace("\\", "/").lower()
+    while folded.startswith("./"):
+        folded = folded[2:]
+    if folded.rstrip("/") in ("", "."):
+        # The repository root holds the whole kernel.
+        return True
+    # The fixed part before any wildcard character, cut back to its last folder.
+    stem = folded
+    for char in "*?[":
+        stem = stem.split(char, 1)[0]
+    if stem != folded:
+        stem = stem[: stem.rfind("/") + 1]
+    elif not stem.endswith("/"):
+        stem += "/"
+    return any(entry.lower().startswith(stem) for entry in claude_worker.SAFETY_KERNEL_PATHS)
+
+
 def _outside_repository(path: str) -> bool:
     pure = PurePosixPath(path)
     return (path.startswith("/") or bool(re.match(r"^[a-zA-Z]:", path)) or path.startswith("~")
@@ -187,6 +213,10 @@ def judge_task(task: GoalTask) -> TaskVerdict:
             forbidden.append(f"path_outside_repository:{path}")
         elif _is_protected(path):
             forbidden.append(f"protected_path:{path}")
+        elif task.mode == "edit" and _touches_safety_kernel(path):
+            # task-0240: the files that define the pipeline and its checks are never Worker edits.
+            # Reading them (a read_only sub-task) stays as before.
+            forbidden.append(f"safety_kernel:{path}")
         elif _is_pattern(path):
             # A wildcard cannot be checked against the kind's path; the Owner looks at it.
             owner.append(f"path_pattern:{path}")
@@ -248,6 +278,7 @@ REASON_LABELS = {
     "path_outside_repository": "저장소 밖 경로",
     "path_pattern": "와일드카드 경로",
     "protected_path": "보호 경로",
+    "safety_kernel": "안전 핵심 경로(task-0240)",
     "lead_owner_decision": "팀장이 Owner 결정 필요로 표시",
     "lead_risk_high": "팀장 위험도 high",
     "depends_on_needs_owner": "선행 작업이 Owner 결정 필요",
