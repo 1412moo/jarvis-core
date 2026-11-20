@@ -2,11 +2,12 @@
 
 - id: `task-0239-sync-the-master-plan-approval-state-with-the`
 - title: `Sync the master plan approval state with the Worker exception`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-20 10:35 UTC`
-- updated_at: `2026-11-20 12:48 UTC`
+- updated_at: `2026-11-20 13:52 UTC`
 - summary: `master-plan의 잠긴 기능 두 곳이 SOP §10 Worker 파이프라인 승인 예외를 언급하지 않고, 안전 작업 운영 성숙도가 실제 작업 1건 검증, §2 기준점이 2026-11-05, §5 Task/Discord 행이 작업 종류 2종에 머물렀다. 두 잠금 절에 예외를 가리키는 문장을 더하고(잠금은 그대로), 성숙도 줄, §2 Last verified·Verified implementation HEAD·Current milestone·Recent completed, §5 Task/Discord 행을 2026-11-20 상태로 맞춘다.`
+- completion_evidence: `candidate 1d6b43927772e878349a61596342c11b963da93c (repair 2): Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Radar and Studyroom smoke, no-secrets); Owner final approval without a history line`
 - source_command: `Owner 지시: 후속 분석의 다음 구현 후보(master-plan 동기화) 진행 (Claude Code 세션)`
 
 ## 기준선
@@ -137,6 +138,10 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 | A30 | Owner 결정 (원문, repair budget) | "budget을 2로 늘려 고칠까요, 아니면 minor를 수용하고 QA로 갈까요?" | A31 답의 질문 |
 | A31 | Owner 결정 (원문, repair budget) | "[Owner 답]" |  |
 | A32 | Owner 결정 (원문, repair budget) | "budget 2로 고쳐" | repair_budget을 2로 늘리고 Reviewer minor(A28 불일치)를 repair 2로 고친다. 범위는 이 task 기록뿐이다 |
+| A33 | Owner 결정 (원문, 최종 승인) | "[Manager 질문]" |  |
+| A34 | Owner 결정 (원문, 최종 승인) | "task-0239를 최종 승인할까요?" | A36 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A35 | Owner 결정 (원문, 최종 승인) | "[Owner 답]" |  |
+| A36 | Owner 결정 (원문, 최종 승인) | "승인, history 없이" | 최종 승인. DONE 처리와 main ff-only 반영을 하고, `docs/master-plan-history.md`에는 한 줄도 넣지 않는다. push와 봇 재시작은 포함하지 않는다 |
 
 ## Self-review
 
@@ -176,3 +181,33 @@ budget 2로 고쳐
 ## Repair 2
 
 Implementer 검증 절에 Console `--self-test` PASS를 적고, smoke·check_no_secrets와 self-test 재실행은 QA에서 한다고 고쳐 A28과 맞췄다. 파일 크기도 측정값으로 고쳤다(`repair_count=2`). 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+
+## Reviewer 결과 (candidate `1d6b43927772e878349a61596342c11b963da93c`)
+
+verdict PASS, findings 없음, self_deviations 없음. 이 절부터 아래 Complete 절까지는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다. Reviewer unverified(validator, Console self-test·smoke, 카드의 새 기준점과 길이 한도, 파일 크기와 `git diff --check`, check_no_secrets와 기본 QA 세트)는 아래 QA에서 확인했다. Worker smoke는 아래 이유로 돌리지 않았다.
+
+## QA 결과 (candidate `1d6b43927772e878349a61596342c11b963da93c`)
+
+- scratchpad의 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 작업 트리 깨끗(실행 전후, ignored 포함), baseline 대비 변경 파일 2개(범위 owned 행 안), `jarvis.bat` 트리에 없음. QA worktree는 지웠다.
+- `git diff --check` 통과, 사전 점검 `--require-quotes` PASS, SOP validator PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, `check_no_secrets.py` PASS.
+- Console `read_master_plan_snapshot()`이 candidate의 master-plan을 읽어 `last_verified = 2026-11-20`, `verified_implementation_head = 1634dee8f1f58eaa35083384b012a6cc66ef0088`, 새 Current milestone·Recent completed 값을 돌려줬다(카드가 쓰는 값).
+- Worker smoke는 돌리지 않았다. 바뀐 것이 master-plan 문서와 이 기록뿐이라 Worker 코드 경로에 영향이 없고, 돌리면 실제 reports 폴더에 테스트 파일이 생긴다.
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(이 task 자체가 문서 수정이다).
+- 확인하지 못한 것: 브라우저에서 카드가 그려진 모습(서버를 띄우지 않았다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0239를 최종 승인할까요?
+
+[Owner 답]
+승인, history 없이
+```
+
+history 한 줄은 넣지 않는다. 승인된 제안의 "history 파일은 손대지 않는다"를 따르며, task-0228의 완료 한 줄 관례와 다른 점은 이 결정으로 정했다.
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan-history.md`는 바꾸지 않았다. push는 하지 않는다.
