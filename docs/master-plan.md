@@ -86,7 +86,7 @@ assignment plan을 기계적으로 실행하지만 orchestration 판단은 Manag
 ```text
 운영 기반       ████░  사용자 기능
 역할별 앱       ████░  사용자 기능
-안전 작업 운영  ████░  사용자 기능 — 실제 작업 1건 검증
+안전 작업 운영  ████░  사용자 기능 — Discord Worker 실제 작업 반복, 장기 안정성 미검증
 Memory / Skills ██░░░  Console 구현 제거 — 저장 잠금 유지
 통합 Console    ████░  사용자 기능 — 단일 프로젝트 카드
 홈서버 / 모바일 █░░░░  장기 설계
@@ -129,6 +129,12 @@ Memory / Skills ██░░░  Console 구현 제거 — 저장 잠금 유지
 Memory 저장, Voice auto-save, background worker, 모바일 원격 실행은 현재 모두
 잠겨 있다. 승인된 Codex work package 안의 검증된 local commit 운영 규칙과 앱의
 실행 권한은 서로 다른 경계다.
+Discord 봇의 Worker 파이프라인은 이 잠금의 승인된 예외이며 범위와 규칙은
+[SOP §10](jarvis-multi-agent-sop-v0.1.md)을 따른다(task-0142). 실행은 Owner의
+`/go`로만 시작하고, 저장소 밖 worktree에 candidate commit을 만들며, candidate의 main
+반영은 Owner의 `/go <id> accept`로만 ff-only로 한다(task-0220). main의 task 기록
+checkpoint commit은 SOP §10.2 10항과 §10.1 읽기 전용 확인·보고 규칙을 따른다.
+이 예외는 위 잠금을 풀지 않는다.
 세부 목록과 재검토 조건은 아래 `잠긴 기능` 절을 따른다.
 
 ## 1. 한 문장 목표
@@ -154,8 +160,8 @@ flowchart LR
 
 ## 2. 현재 기준점
 
-- Last verified: 2026-11-05
-- Verified implementation HEAD: `b69517482672b1fad16526af646f5d0689b4c62e`
+- Last verified: 2026-11-20
+- Verified implementation HEAD: `1634dee8f1f58eaa35083384b012a6cc66ef0088`
 - Branch: `main`
 - Known protected untracked file: `jarvis.bat`
 - Current goal: Develop Jarvis-Core as a local-first, human-approved, skill-based personal AI assistant
@@ -163,12 +169,12 @@ flowchart LR
 - Manager reporting status: `milestone_complete`
 - Manager reporting next package ID: `buzz-bridge-phase2-slice1-increment-v0.1`
 - Current workstream: jarvis-console — primary workstream(task-0121, Owner decision selected_for_proposal). 축소 뒤 실사용 사이클로 Task View를 다듬었다: Worker 실행 결과(task-0155), 미표시 수(task-0162), Hold/Resume(task-0173), CLOSED와 Close(task-0180, FAILED는 task-0206), 읽기 전용 보고 전문(task-0205), FAILED 사유 설명(task-0207), 커밋 안 된 기록 표시(task-0208). Discord Worker 파이프라인과 팀장 단계(task-0142~0201)는 같은 저장소 안의 실행 경로다. task-0038 §6 Phase 2 통합 순서의 남은 단계(②/④/⑤)는 미승인 선택적 확장으로 보류
-- Current milestone: Console 실사용 반복(task-0130/0131/0155/0162/0173/0180/0205~0208) + Jarvis v0.2 Worker 파이프라인과 Owner 확인 accept·recover(task-0142~0168) + 팀장 단계와 Discord 작업 스레드(task-0183/0184) + Worker 작업 종류 확장과 읽기 전용 보고(task-0185/0189/0201) + SOP 사전 점검·self-review·commit 보호(task-0171/0172/0197/0203) + attempt worktree 정리(task-0209). Buzz Phase 1·Phase 2 Slice 1~P2-6은 완료 이력이며 task-0038 §6 ②/④/⑤는 미승인 보류 — Director Dashboard v0.1B는 계속 보류
+- Current milestone: Console 실사용 반복(task-0130/0131/0155/0162/0173/0180/0205~0208/0236) + Worker 파이프라인 v0.2·accept·recover(task-0142~0168) + 팀장 단계와 작업 스레드(task-0183/0184) + 작업 종류 3개와 읽기 전용 보고(task-0185/0189/0201) + SOP 사전 점검·self-review·commit 보호(task-0171/0172/0197/0203) + Owner 최종 승인과 확인 대기(task-0220/0233/0237) + `/goal` 계획·승인(task-0225~0230) + Worker 실사용(task-0221/0231/0232/0234/0235/0238). Buzz Phase 1·Phase 2 Slice 1~P2-6은 완료 이력이며 task-0038 §6 ②/④/⑤는 미승인 보류 — Director Dashboard v0.1B는 계속 보류
 - Recommended next step: Owner가 선택한 jarvis-console(selected_for_proposal)에서 Console을 실제 task lifecycle로 계속 쓰고, 그 실사용 관찰을 근거로 다음 bounded work package 1개를 제안받아 Owner가 승인 여부를 결정한다. task-0038 §6 Phase 2 통합 순서의 남은 단계(②/④/⑤)는 미승인 선택적 확장으로 보류되며 이 단계의 선행조건이 아니다. task-0042가 ④의 선행조건인 것은 사실이지만 그 사실이 ④ 착수를 승인하지는 않는다
 - Next user-visible milestone: Console을 실제 Jarvis task lifecycle 화면으로 계속 사용 (task-0038 승인 항목 ②, D1 결정 — 승인 화면이 아니며 승인·거절 전이는 두지 않는다. task-0173 개정: Hold/Resume만 NEEDS_APPROVAL을 보류·복귀에 쓴다. task-0180/0206: Close는 승인이 아니라 Owner가 완료 조건 없이 끝내는 종결이다)
 - Current reason: task-0038 조사(Codex/Gemini/Claude 3자 수렴 + GPT 종합)에서 Jarvis Console/Director Dashboard 같은 자체 협업 UI 개발이 Buzz와 정면 중복된다고 판단되어, Owner가 2026-08-27 방향 전환을 승인함
 - Owner outcome: Owner는 Director하고만 소통하고 budget 안의 Worker 운영과 repair는 Manager가 처리한다
-- Recent completed: Buzz Phase 1·Bridge 1~P2-6(task-0039/0047~0050), 감사 해시체인(task-0052/0053/0055). Worker v0.2·잠금·recover·accept(task-0142~0168), 사전 점검·self-review(task-0171/0172), ON_HOLD·Hold/Resume(task-0173~0176), CLOSED·Close(task-0178/0180/0181/0206), 팀장 v0.1/v0.2(task-0183/0184), 작업 종류·읽기 전용 보고(task-0185/0189/0201), 봇 상시 실행(task-0194/0196), 파일럿 도구 고정(task-0203/0204), Console 개선(task-0205/0207/0208/0211/0214), worktree·branch 정리(task-0209/0215), 비밀 검사기 견본(task-0212), master-plan 동기화(task-0210/0213/0216).
+- Recent completed: Buzz Phase 1·Bridge(task-0039/0047~0050), 감사 해시체인(task-0052/0053/0055), Worker v0.2(task-0142~0168), 사전 점검·self-review(task-0171/0172), ON_HOLD·CLOSED(task-0173~0176/0178/0180/0181/0206/0218), 팀장(task-0183/0184), 작업 종류(task-0185/0189/0201), 봇 상시 실행(task-0194/0196), 도구·검사기(task-0203/0204/0212), Console 개선(task-0205~0214/0236), 정리·문서 동기화(task-0209/0210/0213/0215~0217/0219/0228), Owner 승인 대기(task-0220/0222/0233/0237), `/goal` 계획·승인(task-0225~0230), Worker 실사용(task-0221/0231/0232/0234/0235/0238).
 - Approval state: required
 - Approval note: Owner는 jarvis-console을 선택했다(selected_for_proposal). 다음 bounded work package는 제안(work_package_proposal_only)까지만 허용되며 구현 착수에는 그 package에 대한 Owner 승인이 필요하다. SOP v0.1B 승격은 승인됐고 Dashboard, 자동 runtime, push, PR, 외부 호출과 jarvis.bat는 범위 밖이다. task-0038 §6 Phase 2 통합 순서의 남은 단계(②/④/⑤)는 미승인 선택적 확장으로 보류 중이며 현재 결정 대상이 아니다 — 착수 전 별도 승인이 필요하다. Buzz → Jarvis 인바운드 승인 입력은 Owner 결정으로 범위 밖이고, director-dashboard-v0.1b는 미승인 상태로 보류다.
 - Owner decision status: selected_for_proposal
@@ -568,7 +574,7 @@ save도 계속 잠겨 있다.
 | Jarvis Console | 현재 primary workstream(task-0121). 축소 완료 후 Task lifecycle 정확성 보강 진행 중 | owner project card, 최근 5개 commit/변경 파일/HEAD 일치, 내부 workstream 상태, Actionable Task View와 Preview + Confirm 쓰기(생성·`TODO→DOING`·`DOING→DONE`·evidence 1회 append), Task View의 Worker 실행 결과 읽기 전용 표시(task-0155) | 축소된 화면을 실제 task lifecycle로 반복 사용한 뒤 다음 bounded slice 선택 |
 | Research Council | 결정론적 로컬 research/report 앱 | 아이디어·가설·risk 평가 | 실제 사용 피드백 기반 품질 개선 |
 | Daily AI Radar | 수동 curated metadata 기반 scout | local radar report | 실제 source 수집은 별도 승인 후 검토 |
-| Task / Discord / Dashboard | task 생성·조회·승인·보고 기반 구현 + Discord Worker 파이프라인 v0.2(task-0142~0152, 커밋된 기록 처리 task-0157, 프로세스 간 잠금·Radar 작업 종류 task-0164, 단계별 진행 보고·Owner 멘션 task-0165, 멈춘 DOING 판정·실행 표지·Owner recover task-0167/0168) | task workflow와 read-only dashboard, `/work`·`/go`·`/go <id> resume`·`/go <id> accept`로 Studyroom 콘텐츠와 Daily AI Radar 2종 Worker 실행, 단계별 진행 보고와 결과 보고, 멈춘 Worker 작업의 `/go <id> recover`(FAILED로만) | 전역 동작을 넓히지 않고 유지보수 |
+| Task / Discord / Dashboard | task 생성·조회·승인·보고 기반 구현 + Discord Worker 파이프라인 v0.2(task-0142~0152, 커밋된 기록 처리 task-0157, 프로세스 간 잠금·Radar 작업 종류 task-0164, 단계별 진행 보고·Owner 멘션 task-0165, 멈춘 DOING 판정·실행 표지·Owner recover task-0167/0168, Research Council 작업 종류 task-0189, Owner 최종 승인 대기 task-0220/0233, 팀장 목표 계획 task-0225~0230) | task workflow와 read-only dashboard, `/work`·`/go`·`/go <id> resume`로 Studyroom·Daily AI Radar·Research Council 3종 Worker 실행, Reviewer·QA를 통과한 결과의 `NEEDS_APPROVAL` 대기와 `/go <id> accept`·`reject`(최종 승인 대기는 `revise`·`recheck`도), Owner 확인 대기의 저장소 밖 검토 파일(task-0237), `/goal` 계획 dry-run과 승인으로 TODO task 생성, 단계별 진행 보고와 결과 보고, 멈춘 Worker 작업의 `/go <id> recover`(FAILED로만) | 전역 동작을 넓히지 않고 유지보수 |
 
 ## 6. 잠긴 기능
 
@@ -580,6 +586,8 @@ save도 계속 잠겨 있다.
 - 외부 API, LLM, credential 생성·저장
 - background worker, scheduler, unattended execution
 - 모바일 승인 또는 홈서버 상시 실행
+
+Discord 봇의 Worker 파이프라인은 SOP §10의 승인된 예외다(task-0142, 범위는 §10.1). 실행은 Owner 명령으로만 시작하고 candidate의 main 반영은 Owner의 accept뿐이므로(main의 task 기록 checkpoint commit은 SOP §10.2 10항과 §10.1 읽기 전용 확인·보고 규칙을 따른다) 위 background worker·unattended execution 잠금을 풀지 않는다. 봇 상시 실행(task-0194/0196)은 봇 프로세스를 띄울 뿐 작업을 시작하지 않는다.
 
 잠긴 기능은 관련 design/reopen 조건, local validation, self-review, 사용자 승인을 모두 통과한 별도 work package에서만 재검토한다.
 
