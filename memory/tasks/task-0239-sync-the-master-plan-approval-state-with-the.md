@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-20 10:35 UTC`
-- updated_at: `2026-11-20 11:53 UTC`
+- updated_at: `2026-11-20 12:48 UTC`
 - summary: `master-plan의 잠긴 기능 두 곳이 SOP §10 Worker 파이프라인 승인 예외를 언급하지 않고, 안전 작업 운영 성숙도가 실제 작업 1건 검증, §2 기준점이 2026-11-05, §5 Task/Discord 행이 작업 종류 2종에 머물렀다. 두 잠금 절에 예외를 가리키는 문장을 더하고(잠금은 그대로), 성숙도 줄, §2 Last verified·Verified implementation HEAD·Current milestone·Recent completed, §5 Task/Discord 행을 2026-11-20 상태로 맞춘다.`
 - source_command: `Owner 지시: 후속 분석의 다음 구현 후보(master-plan 동기화) 진행 (Claude Code 세션)`
 
@@ -14,7 +14,7 @@
 | 항목 | 값 |
 | --- | --- |
 | baseline | `1634dee8f1f58eaa35083384b012a6cc66ef0088` (등록 시점 main HEAD. origin/main보다 3커밋 앞, push 없음) |
-| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=1` (SOP §5 기본값. Reviewer FINDINGS로 repair 1회) |
+| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=2`, `repair_count=2` (SOP §5 기본값 1에서 Owner가 2로 증액. Reviewer FINDINGS로 repair 2회) |
 | 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0239-master-plan-sync`, 브랜치 `work/task-0239-master-plan-sync`. main 체크아웃은 그대로 둔다 |
 
 ## Owner 결정 (원문, 후속 분석 요청)
@@ -92,9 +92,9 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 
 ## Implementer 검증 (작업 트리, candidate 전)
 
-- SOP validator PASS(negative_failures=0), `git diff --check` 통과.
-- Current milestone 476자, Recent completed 497자(Console 파서와 같은 정규화). 파일 크기 53,5xx바이트.
-- Console self-test와 smoke, check_no_secrets는 QA에서 fresh worktree로 돌린다.
+- SOP validator PASS(negative_failures=0), Console `--self-test` PASS, `git diff --check` 통과.
+- Current milestone 476자, Recent completed 497자(Console 파서와 같은 정규화). 파일 크기 53,743바이트.
+- Console smoke와 check_no_secrets는 QA에서 fresh worktree로 돌리고, Console self-test도 QA에서 다시 돌린다.
 - master-plan 문서만 바뀌므로 Worker smoke·Discord self-check·intake·Radar·Studyroom smoke는 영향이 없다. QA에서 SOP 기본 세트대로 돌린다.
 
 ## Manager 요약
@@ -133,6 +133,10 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 | A26 | Owner 결정 (원문, 구현 승인) | "[Owner 답]" |  |
 | A27 | Owner 결정 (원문, 구현 승인) | "진행해" | 구현 승인. 범위는 (a)~(d) 네 곳과 이 기록이다. 승인된 제안대로 history 파일은 포함하지 않는다. push와 봇 재시작도 포함하지 않는다 |
 | A28 | Owner 결정 (원문, 구현 승인) | "완료 기준은 validator PASS, Console smoke·self-test PASS, Console 카드에 새 기준점이 보임, 잠금을 푸는 문장이 없음이다." | 승인된 제안의 완료 기준. validator PASS와 Console self-test PASS는 Implementer 검증에서 확인했고, Console smoke와 카드의 새 기준점은 QA에서 확인한다. 잠금을 푸는 문장은 넣지 않았다(Reviewer 확인 대상) |
+| A29 | Owner 결정 (원문, repair budget) | "[Manager 질문]" |  |
+| A30 | Owner 결정 (원문, repair budget) | "budget을 2로 늘려 고칠까요, 아니면 minor를 수용하고 QA로 갈까요?" | A31 답의 질문 |
+| A31 | Owner 결정 (원문, repair budget) | "[Owner 답]" |  |
+| A32 | Owner 결정 (원문, repair budget) | "budget 2로 고쳐" | repair_budget을 2로 늘리고 Reviewer minor(A28 불일치)를 repair 2로 고친다. 범위는 이 task 기록뿐이다 |
 
 ## Self-review
 
@@ -154,3 +158,21 @@ Owner가 worktree에서 `/jarvis-self-review task-0239-sync-the-master-plan-appr
 ## Repair 1
 
 위 4건을 한 commit으로 고쳤다(`repair_count=1`). 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+
+## Reviewer (candidate `8d9ef426589451b266ca8c9d534d1643b9f11aed`)
+
+FINDINGS(minor 1): A28 해석 칸은 "Console self-test PASS는 Implementer 검증에서 확인"이라 적었는데 Implementer 검증 절은 self-test를 QA로 미룬다고 적어 기록 안에서 맞지 않았다. 실제로는 candidate 전에 worktree에서 Console `--self-test`를 돌려 PASS였으나 그 절에 적지 않았다. repair_budget 1을 다 써서 Owner에게 물었다.
+
+## Owner 결정 (원문, repair budget)
+
+```text
+[Manager 질문]
+budget을 2로 늘려 고칠까요, 아니면 minor를 수용하고 QA로 갈까요?
+
+[Owner 답]
+budget 2로 고쳐
+```
+
+## Repair 2
+
+Implementer 검증 절에 Console `--self-test` PASS를 적고, smoke·check_no_secrets와 self-test 재실행은 QA에서 한다고 고쳐 A28과 맞췄다. 파일 크기도 측정값으로 고쳤다(`repair_count=2`). 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
