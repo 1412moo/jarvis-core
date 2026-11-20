@@ -147,6 +147,17 @@ task-0237을 최종 승인해 main에 반영할까요?
 
 Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm해 DONE이 됐다(updated_at `2026-11-19 13:54 UTC`). 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 한 프로세스 안에서 불렀다. `docs/master-plan-history.md` 끝에 이 task 항목을 붙였다. 이 기록과 history 항목을 DONE checkpoint로 브랜치에 커밋한 뒤 로컬 main을 ff-only로 옮긴다. master-plan은 바꾸지 않았다. push와 봇 재시작은 하지 않았다. 새 동작은 봇 재시작 뒤에 실제 봇에 적용된다.
 
+## 실사용 확인 (실제 봇, 2026-11-20)
+
+Owner가 봇을 재시작했다. 봇 프로세스(`bot_minimal.py`, PID 20848)는 main 체크아웃에서 `2026-11-20 13:25:21 +0900`에 시작됐고, 그 시점 main HEAD는 이 task의 DONE checkpoint `ea4bc87`이며 그 뒤 코드 변경은 없다. 명령은 Owner가 Discord에서 보냈고, Manager는 Discord를 보지 못해 메시지는 Owner가 붙여 준 원문으로, 나머지는 task 파일·Git·reports 폴더에서 확인했다. 결함을 만들거나 QA를 우회하지 않고, Reviewer와 QA가 확인할 수 없는 확인 항목(웹 화면 표시)을 요청에 넣었다.
+
+- 등록과 실행: `/work Studyroom에 학습 콘텐츠 하나 추가하고, Studyroom 웹 화면의 학습 탭에서 새 항목이 제대로 보이는지도 확인해줘` → `task-0238-studyroom-learn-add-screen-tab-item` `TODO`(`04:50 UTC`). `/go task-0238-…` → `NEEDS_APPROVAL`(`04:52 UTC`), `executed=true`, `success=false`, 기록 `qa:qa_unverified_owner_review candidate=510f616e0e0a845ccb817c9620f0e66320ab22e8 baseline=ea4bc873b8d41c990980c52b97d32564531624cb attempt=1`. main은 `ea4bc87` 그대로이고 candidate는 `jarvis/task-0238-…` 브랜치에 있다.
+- Discord 메시지(Owner가 붙여 준 원문): 사유 `qa_unverified_owner_review`, "확인 대기 1/1" 항목(메시지 길이로 끝이 `…`로 잘림), 그리고 이 task가 더한 줄 "- 확인 항목 전체·Reviewer 보고·QA·diff: C:\Users\user\AppData\Local\jarvis-core\reports\task-0238-studyroom-learn-add-screen-tab-item-owner-review.md". 선택지는 accept·reject(거절 뒤 재시도·resume)뿐이다.
+- 검토 파일: 그 경로에 `task-0238-studyroom-learn-add-screen-tab-item-owner-review.md`(6865바이트, `13:52:41 +0900`)가 있고 같은 attempt의 `-final-review.md`는 없다. 제목 `owner review` 뒤에 Owner 요청·candidate·baseline·브랜치·worktree, "Owner check items" 절(항목 1건을 자르지 않고 전체로), Changed files(`learn.json` +19, `run_smoke_tests.py` +4), Reviewer (PASS) 보고 전체, QA(6개 PASS, 테스트 5/5), Diff 순서다. Diff 절은 `git diff ea4bc87 510f616`과 같다(Manager가 줄 단위로 비교).
+- 확인한 것: 첫 실행 경로의 이 멈춤에서 실제 봇이 검토 파일을 저장소 밖에 쓰고, Discord 보고에 그 경로를 넣는다.
+- 확인하지 못한 것: recheck·revise 경로(최종 승인 대기에서만 받는 명령이라 이 대기로는 시험할 수 없고, 그 결과가 미확인 항목으로 끝나는 경우가 아직 없었다), 파일 저장 실패 때의 안내 문구(재현하려면 reports 위치를 망가뜨리고 봇을 다시 띄워야 해 하지 않았다). 둘 다 Worker smoke로만 확인했다.
+- task-0238은 이 확인 뒤에도 Owner 결정을 기다린다. Manager는 accept·reject를 하지 않았고 task-0238 기록을 바꾸지 않았다. 이 task의 `completion_evidence` 메타데이터는 바꾸지 않았다(이미 기록된 1회 append). push, 봇 재시작, `jarvis.bat` 변경은 하지 않았다.
+
 ## Manager 요약
 
 각 행의 "출처" 칸이 인용한 원문 블록의 제목이다. 인용은 그 블록의 문장을 그대로 옮겼고, 해석은 오른쪽 칸에만 적는다.
