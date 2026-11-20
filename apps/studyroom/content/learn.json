@@ -441,5 +441,24 @@
         "answer": 1
       }
     ]
+  },
+  {
+    "id": "learn-html-escaping",
+    "title": "innerHTML에 넣기 전에 이스케이프하기",
+    "developer_explanation": "문자열을 innerHTML로 화면에 넣으면 브라우저는 그 문자열을 HTML로 해석합니다. 콘텐츠 안에 <, >, & 같은 문자가 있으면 글자가 아니라 태그나 속성으로 읽혀 화면이 깨지거나 의도하지 않은 마크업이 끼어들 수 있습니다. 그래서 데이터 값을 HTML 템플릿에 끼워 넣기 전에 이런 특수 문자를 HTML 엔티티로 바꿔, 브라우저가 글자 그대로 보여 주게 합니다.",
+    "beginner_explanation": "게시판에 '<굵게>'라고 적었는데 그 글이 진짜 굵은 글씨 명령으로 처리되면 곤란합니다. 꺾쇠를 '꺾쇠 모양 글자'로 바꿔 두면, 명령이 아니라 그냥 적힌 글자로만 보입니다.",
+    "jarvis_example": "Studyroom 자신의 apps/studyroom/web/app.js에 있는 escapeHtml()은 값이 비어 있으면 빈 문자열을 돌려주고, 그렇지 않으면 &를 &amp;로, <를 &lt;로, >를 &gt;로, \"를 &quot;로, '를 &#039;로 바꿉니다. renderLearn()은 항목의 title, developer_explanation, beginner_explanation, jarvis_example과 퀴즈의 question, options를 escapeHtml()에 통과시킨 뒤 Learn 화면 HTML에 넣습니다.",
+    "related_recordroom": [],
+    "quiz": [
+      {
+        "question": "Studyroom app.js의 escapeHtml()이 < 문자를 어떻게 처리하나요?",
+        "options": [
+          "그대로 둔다",
+          "&lt;로 바꾼다",
+          "문자열에서 삭제한다"
+        ],
+        "answer": 1
+      }
+    ]
   }
 ]

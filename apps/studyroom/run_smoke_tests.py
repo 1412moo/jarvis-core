@@ -154,6 +154,10 @@ def test_web_app_http_server() -> None:
             assert new_item is not None, "learn-local-quiz-progress missing from served learn.json"
             assert new_item["title"] and new_item["quiz"], "learn-local-quiz-progress must have a title and quiz"
             assert new_item["quiz"][0]["options"][new_item["quiz"][0]["answer"]], "learn-local-quiz-progress quiz answer must point at an option"
+            escape_item = next((t for t in learn_items if t.get("id") == "learn-html-escaping"), None)
+            assert escape_item is not None, "learn-html-escaping missing from served learn.json"
+            assert escape_item["title"] and escape_item["quiz"], "learn-html-escaping must have a title and quiz"
+            assert escape_item["quiz"][0]["options"][escape_item["quiz"][0]["answer"]], "learn-html-escaping quiz answer must point at an option"
 
         # 4. GET /content/glossary.json
         with urlopen(f"{base_url}/content/glossary.json") as res:
