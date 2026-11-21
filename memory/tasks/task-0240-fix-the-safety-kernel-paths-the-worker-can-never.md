@@ -187,3 +187,13 @@ history 한 줄은 승인 범위에 없어 넣지 않았다(질문 앞 보고에
 ## Complete
 
 Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan-history.md`는 바꾸지 않았다. push와 봇 재시작은 하지 않는다.
+
+## 실사용 확인 (실제 봇, 2026-11-21)
+
+Owner가 봇을 재시작했다. 봇 프로세스(`bot_minimal.py`, PID 38064)는 main 체크아웃에서 `2026-11-21 12:19:51 +0900`에 시작됐고, 그 시점 main HEAD는 이 task의 DONE checkpoint `deeb878bf0d0deab26620bd1d249283b3f0fd438`이다.
+
+- 명령: Owner가 Discord에서 `/goal orchestrator/worker/claude_worker.py의 Worker 시간 제한 값을 600초로 바꿔 줘`를 보냈다(dry-run, `goal-20261121-041038-712`, 계획 hash `272f9832567d`, 팀장 사용량 추정 $0.21).
+- Discord 메시지(Owner가 붙여 준 원문): 하위 작업 2개, auto 0 · needs_owner 1 · forbidden 1. T2(수정, `orchestrator/worker/claude_worker.py`)는 `[forbidden]`이고 판정 근거 첫 항목이 "안전 핵심 경로(task-0240) (orchestrator/worker/claude_worker.py)"다. T1(읽기 전용)은 등록된 작업 종류 밖이라 needs_owner이며 안전 핵심 이유는 붙지 않았다. 팀장 답도 대상 파일이 `SAFETY_KERNEL_PATHS`에 속해 Worker가 바꿀 수 없다고 적었다.
+- 계획 파일은 저장소 밖 `%LOCALAPPDATA%\jarvis-core\goal-plans\goal-20261121-041038-712.json`(5319바이트, `13:11:17 +0900`)에만 있다. task 생성과 실행은 없었고 `approve`는 보내지 않았다.
+- 확인한 것: 실제 봇의 Policy Gate가 edit 하위 작업의 안전 핵심 경로를 forbidden(`safety_kernel`)으로 판정하고, 읽기 전용 하위 작업의 읽기는 forbidden으로 만들지 않는다.
+- 확인하지 못한 것: 실제 Worker 실행이 안전 핵심 파일을 고쳤을 때의 범위 위반 정지(그런 실행을 일부러 만들지 않았다. smoke의 `_scope_violations` 검사가 대신한다).
