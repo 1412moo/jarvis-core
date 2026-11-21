@@ -388,7 +388,7 @@ Worker는 그 하위 작업 하나만 하고, 팀장 지시가 Owner 목표 밖�
 확인·보고와 같은 실행이며 같은 요청 원문과 팀장 지시를 받는다. 목표에서 만들지 않은 task는 이 문단의 영향을 받지 않고 지금처럼 Owner 원문만
 받는다. 자동 실행, 배정, 큐, 백그라운드 실행, 목표 단위 반영은 없고, 이 문단은 §9 금지의 예외를 넓히지 않는다.
 
-목표 진행 상황(task-0241): Owner 전용 `/goal <goal-id> status`는 그 goal id의 계획 파일(승인과 같은 검사, 판정은 현재 코드로 다시 함)과 task 기록(연결된 task를 찾으려고 `memory/tasks`의 task 기록을 훑음)만 읽어(`bot_minimal._run_goal_status`), 하위 작업마다 계획 순서대로 번호, 제목, 판정, 연결된 task와 그 상태를 한 메시지(2000자 이하)로 보인다. 끝에는 계획 순서에서 다음에 보낼 Owner 명령 하나를 보인다. 승인 전이면 `/goal <goal-id> approve`(auto 판정이 없으면 만들 task가 없다고 알림), `NEEDS_APPROVAL`이면 `/go <task-id> accept` 또는 `reject`, `DOING`이면 기다림(Worker 없이 멈췄으면 `recover`), `FAILED`면 `/go <task-id>` 또는 `resume`, 선행 task가 모두 `DONE`인 `TODO`면 `/go <task-id>`다. 승인 뒤 계획 파일이 없으면 사유와 함께 연결된 task만 보이고, 계획 파일도 연결된 task도 없으면 승인과 같은 사유로 거절한다. 명령을 보일 뿐 보내지 않으며 task 생성, 상태 전이, 잠금, 팀장·Worker 호출, 파일 쓰기를 하지 않는다. 자동 실행은 없다.
+목표 진행 상황(task-0241): Owner 전용 `/goal <goal-id> status`는 그 goal id의 계획 파일(승인과 같은 검사, 판정은 현재 코드로 다시 함)과 task 기록(연결된 task를 찾으려고 `memory/tasks`의 task 기록을 훑음)만 읽어(`bot_minimal._run_goal_status`), 하위 작업마다 계획 순서대로 번호, 제목, 판정, 연결된 task와 그 상태를 한 메시지(2000자 이하)로 보인다. 끝에는 계획 순서에서 다음에 보낼 Owner 명령 하나를 보인다. 승인 전이면 `/goal <goal-id> approve`(auto 판정이고 등록된 작업 종류인 하위 작업이 없으면 만들 task가 없다고 알림), `NEEDS_APPROVAL`이면 `/go <task-id> accept` 또는 `reject`, `DOING`이면 기다림(Worker 없이 멈췄으면 `recover`), `FAILED`면 `/go <task-id>` 또는 `resume`, 선행 task가 모두 `DONE`인 `TODO`면 `/go <task-id>`다. 승인 뒤 계획 파일이 없으면 사유와 함께 연결된 task만 보이고, 계획 파일도 연결된 task도 없으면 승인과 같은 사유로 거절한다. 명령을 보일 뿐 보내지 않으며 task 생성, 상태 전이, 잠금, 팀장·Worker 호출, 파일 쓰기를 하지 않는다. 자동 실행은 없다.
 
 읽기 전용 확인·보고(task-0201): `/work` 요청에 위 표의 읽기 전용 문구가 있으면 팀장을 거치지 않고 TODO task를
 만들고, 작업 준비 메시지에 읽기 전용이라고 보인다. Owner의 `/go`로만 시작하며 같은 잠금과 승인 전이·감사를 쓴다. 실행은

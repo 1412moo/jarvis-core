@@ -2418,9 +2418,12 @@ def _goal_next_command(goal_id: str, rows: list[dict[str, str]], approved: bool)
     names a command; nothing is run or changed here."""
 
     if not approved:
-        if any(row.get("verdict") == policy_gate.AUTO for row in rows):
-            return f"`/goal {goal_id} approve` (승인 전입니다. auto 판정 하위 작업만 TODO task가 됩니다)"
-        return "auto 판정 하위 작업이 없어 승인으로 만들 task가 없습니다. 하위 작업은 Owner가 따로 지시합니다"
+        # task-0241 repair 1: approve makes a task only for an auto sub-task with a registered kind.
+        if any(row.get("verdict") == policy_gate.AUTO and row.get("kind_registered") for row in rows):
+            return (f"`/goal {goal_id} approve` (승인 전입니다. auto 판정이고 등록된 작업 종류인 하위 작업만 "
+                    "TODO task가 됩니다)")
+        return ("auto 판정이고 등록된 작업 종류인 하위 작업이 없어 승인으로 만들 task가 없습니다. "
+                "하위 작업은 Owner가 따로 지시합니다")
     linked = [row for row in rows if row.get("task_id")]
     for row in linked:
         task_id, status = row["task_id"], row.get("status", "")
@@ -2467,6 +2470,7 @@ def _run_goal_status(goal_id: str) -> dict[str, Any]:
                 "id": sub_id,
                 "title": sub.title,
                 "verdict": judged.verdict if judged else "unjudged",
+                "kind_registered": bool(sub.kind and claude_worker.work_kind_by_name(sub.kind)),
                 "task_id": task_id,
                 "status": (task_meta(task_id).get("status") or "unknown") if task_id else "",
             })

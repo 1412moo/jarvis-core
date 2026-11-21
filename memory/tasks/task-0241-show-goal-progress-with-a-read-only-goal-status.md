@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-21 09:08 UTC`
-- updated_at: `2026-11-21 12:10 UTC`
+- updated_at: `2026-11-21 12:40 UTC`
 - summary: `/goal approve로 task가 만들어진 뒤 하위 작업마다 어디까지 왔는지 한 번에 볼 수 없었다. Owner 전용 읽기 전용 명령 /goal <goal-id> status가 하위 작업마다 판정, 연결된 task와 그 상태를 보이고 계획 순서상 다음에 보낼 Owner 명령 하나를 알린다. task 생성, 상태 변경, 실행, 팀장·Worker 호출은 없다.`
 - source_command: `Owner 지시: 로드맵 2단계 /goal <goal-id> status 제안 범위로 진행 (Claude Code 세션)`
 
@@ -14,7 +14,7 @@
 | 항목 | 값 |
 | --- | --- |
 | baseline | `ac9d9fe3aa6d341fd51191d9930a84c0ef31c3b3` (등록 시점 main HEAD = origin/main) |
-| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=0` (SOP §5 기본값) |
+| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=1` (SOP §5 기본값. Reviewer minor로 repair 1회) |
 | 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0241-goal-status`, 브랜치 `work/task-0241-goal-status`. main 체크아웃은 그대로 둔다 |
 
 ## Owner 결정 (원문, 구현 승인)
@@ -28,6 +28,18 @@
 ```
 
 질문 바로 앞의 보고는 로드맵 2단계로 `/goal <goal-id> status`를 제안했다. 하위 작업마다 번호와 제목, 현재 Policy Gate로 다시 낸 판정, 연결된 task와 그 상태(TODO, DOING, NEEDS_APPROVAL, FAILED, DONE)를 보이고, 계획 순서상 다음에 할 일 하나를 보인다. task 생성, 상태 변경, Worker나 팀장 호출이 없어 비용이 들지 않고, 저장소 밖 계획 파일과 task 기록만 읽는다. 권한은 지금 `/goal`처럼 Owner 전용이다. 바꿀 파일은 `adapters/discord/bot_minimal.py`(명령, 도움말 한 줄, self-check 검사), `orchestrator/worker/run_smoke_tests.py`(목표 관련 검사 추가만 하고 기존 검사는 그대로), SOP §10.1의 진입 명령 칸과 목표 계획 문단, task 기록이다. 다음 task 자동 시작, 판정 규칙 변경, Console 변경, push, 봇 재시작, `jarvis.bat`는 하지 않는다. 봇 코드가 안전 핵심 경로라서 수동 SOP로 진행한다.
+
+## Owner 결정 (원문, Reviewer 지적 범위 확인)
+
+```text
+[Manager 질문]
+Reviewer가 minor 지적 2건을 냈어요. (1) SOP에서 승인 문구에 이름이 나온 '목표 계획 문단' 말고도, 옆의 '목표 계획 승인 문단' 문장 하나를 고치고 '목표 진행 상황' 문단을 새로 더했어요. 이게 승인 범위 안인지 Owner 확인이 필요하다고 해요. (2) 다음 명령 안내가 '등록된 작업 종류' 조건을 빠뜨려서, 코드를 고칠 거예요. 1번은 어떻게 할까요?
+
+[Owner 답]
+범위에 포함 (Recommended)
+```
+
+선택지 설명: 두 문단 변경도 승인 범위로 확인해요. 승인 문단 문장은 그대로 두지 않으면 SOP끼리 모순돼요. repair 1에서 2번만 고쳐요.
 
 ## 조사 (baseline 기준)
 
@@ -52,7 +64,7 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 - `bot_minimal.py`
   - `_run_goal`: goal id 뒤가 정확히 `status`면 `_run_goal_status`로 보낸다. 그 밖의 말은 지금처럼 `usage:/goal <goal-id> approve`다.
   - `_run_goal_status(goal_id)`: `_load_goal_plan`으로 계획을 읽고 현재 Policy Gate(`policy_gate.judge_plan`)로 다시 판정한다. `_goal_task_ids`로 연결된 task를 찾아 `_read_task_metadata`로 상태를 읽는다. 행은 계획 순서(`plan.order`)이고, 계획에 없는 연결 task(계획 파일이 없을 때는 연결된 task 전부)는 뒤에 붙는다. 계획 파일도 연결된 task도 없으면 승인과 같은 사유(`goal_plan_not_found` 등)로 거절한다. 읽을 수 없는 task 기록(`_goal_task_ids`의 `?`)은 경고로 보이고 승인된 것으로 본다.
-  - `_goal_next_command`: 승인 전이면 `/goal <goal-id> approve`(auto 판정이 없으면 만들 task가 없다고 알림). 승인 뒤에는 계획 순서에서 처음 할 수 있는 것: `NEEDS_APPROVAL` → `/go <task-id> accept` 또는 `reject`, `DOING` → 기다림과 `recover` 안내, `FAILED` → `/go <task-id>` 또는 `resume`, 선행 task가 모두 `DONE`인 `TODO`(`_goal_dependency_error`) → `/go <task-id>`. 모두 `DONE`이면 그렇게 알리고, 그 밖에는 바로 보낼 명령이 없다고 알린다.
+  - `_goal_next_command`: 승인 전이면 `/goal <goal-id> approve`(auto 판정이고 등록된 작업 종류인 하위 작업이 없으면 만들 task가 없다고 알림, repair 1). 행마다 `kind_registered`(등록된 작업 종류인지)를 둔다. 승인 뒤에는 계획 순서에서 처음 할 수 있는 것: `NEEDS_APPROVAL` → `/go <task-id> accept` 또는 `reject`, `DOING` → 기다림과 `recover` 안내, `FAILED` → `/go <task-id>` 또는 `resume`, 선행 task가 모두 `DONE`인 `TODO`(`_goal_dependency_error`) → `/go <task-id>`. 모두 `DONE`이면 그렇게 알리고, 그 밖에는 바로 보낼 명령이 없다고 알린다.
   - `_format_goal_status_reply`: 한 메시지 2000자 이하(`_fit_head_tail`, 다음 명령과 "읽기만 했습니다" 줄은 자르지 않음). 제목은 50자까지.
   - 도움말에 `/goal <goal-id> status` 한 줄. self-check suite에 `goal_status_command` 검사 하나(도움말 줄, 없는 goal id 거절, 다른 말의 usage).
   - 쓰기, 잠금, 상태 전이, 팀장·Worker 호출은 없다.
@@ -82,8 +94,12 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 | A7 | Owner 결정 (원문, 구현 승인) | "task 생성, 상태 변경, Worker나 팀장 호출이 없어 비용이 들지 않고, 저장소 밖 계획 파일과 task 기록만 읽는다." | 쓰기·잠금·상태 전이·호출이 없다. smoke "goal status: asking changed nothing"이 HEAD·task 파일·worktree·잠금이 그대로임을 확인한다. 계획 폴더가 저장소 안이면 `_load_goal_plan`이 읽지 않는다 |
 | A8 | Owner 결정 (원문, 구현 승인) | "권한은 지금 `/goal`처럼 Owner 전용이다." | `/goal`이 `PRIVILEGED_COMMANDS`에 있어 그대로 Owner 전용이다. smoke가 Owner 아닌 사용자 거절을 확인한다 |
 | A9 | Owner 결정 (원문, 구현 승인) | "바꿀 파일은 `adapters/discord/bot_minimal.py`(명령, 도움말 한 줄, self-check 검사), `orchestrator/worker/run_smoke_tests.py`(목표 관련 검사 추가만 하고 기존 검사는 그대로), SOP §10.1의 진입 명령 칸과 목표 계획 문단, task 기록이다." | 변경 파일은 이 넷뿐이다. SOP는 진입 명령 칸에 status를 더하고, 목표 계획 문단과 목표 계획 승인 문단에서 계획 파일을 다시 읽는 곳을 말하는 문장 두 개를 고쳤으며, 그 문단들 다음에 새 목표 진행 상황 문단을 더했다. 기존 smoke·self-check 검사는 바꾸지 않았고 usage 사유 코드도 그대로 두었다(구현 절 Manager 해석) |
-| A10 | Owner 결정 (원문, 구현 승인) | "다음 task 자동 시작, 판정 규칙 변경, Console 변경, push, 봇 재시작, `jarvis.bat`는 하지 않는다." | 모두 하지 않았다. `policy_gate.py`, approve 코드, Console은 바뀌지 않았다 |
+| A10 | Owner 결정 (원문, 구현 승인) | "다음 task 자동 시작, 판정 규칙 변경, Console 변경, push, 봇 재시작, `jarvis.bat`는 하지 않는다." | 모두 하지 않았다. `policy_gate.py`와 Console은 바뀌지 않았고, approve는 docstring 문장만 고쳤을 뿐 동작은 같다 |
 | A11 | Owner 결정 (원문, 구현 승인) | "봇 코드가 안전 핵심 경로라서 수동 SOP로 진행한다." | self-review → candidate → Reviewer → QA → Owner 최종 승인 순서로 진행한다 |
+| A12 | Owner 결정 (원문, Reviewer 지적 범위 확인) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A13 | Owner 결정 (원문, Reviewer 지적 범위 확인) | "Reviewer가 minor 지적 2건을 냈어요. (1) SOP에서 승인 문구에 이름이 나온 '목표 계획 문단' 말고도, 옆의 '목표 계획 승인 문단' 문장 하나를 고치고 '목표 진행 상황' 문단을 새로 더했어요. 이게 승인 범위 안인지 Owner 확인이 필요하다고 해요. (2) 다음 명령 안내가 '등록된 작업 종류' 조건을 빠뜨려서, 코드를 고칠 거예요. 1번은 어떻게 할까요?" | A15 답의 질문. 첫 Reviewer 지적 2건 중 1번(SOP 범위)은 Owner 확인, 2번(다음 명령 조건)은 코드 수정 |
+| A14 | Owner 결정 (원문, Reviewer 지적 범위 확인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A15 | Owner 결정 (원문, Reviewer 지적 범위 확인) | "범위에 포함 (Recommended)" | SOP 목표 계획 승인 문단의 문장 수정과 새 목표 진행 상황 문단은 승인 범위다(A9). SOP 범위는 되돌리지 않고 repair 1은 2번만 고친다 |
 
 ## Self-review
 
@@ -94,3 +110,18 @@ Owner가 worktree에서 `/jarvis-self-review task-0241-show-goal-progress-with-a
 3. (minor) 새 SOP 문단이 "연결된 task 기록만 읽어"라고 적었지만, `_goal_task_ids`는 연결된 task를 찾으려고 `memory/tasks`의 기록을 훑는다. 고침: "task 기록(연결된 task를 찾으려고 `memory/tasks`의 task 기록을 훑음)만 읽어"로 고쳤다.
 
 고친 뒤 SOP validator, Discord `--self-check-suite`, preflight `--require-quotes`를 다시 돌려 모두 PASS(self-check rc=0)였다. 코드 변경은 docstring뿐이라 Worker smoke(`total=853 failed=0`)는 다시 돌리지 않았고 QA에서 다시 돈다.
+
+## Reviewer (candidate `1172a291fdc58e886f15d6f5e0699f6c86da0023`)
+
+FINDINGS(minor 2):
+
+1. SOP diff가 승인 문구에 이름이 나온 진입 명령 칸과 목표 계획 문단 밖에서, 목표 계획 승인 문단의 문장 하나를 고치고 새 목표 진행 상황 문단을 더했다. 처리: Owner에게 물었고 Owner가 "범위에 포함"으로 답했다(위 Reviewer 지적 범위 확인 블록, A12~A15). SOP는 그대로 둔다.
+2. `_goal_next_command`의 승인 안내와 조건이 "등록된 작업 종류" 조건을 빠뜨려, auto 판정이지만 등록된 작업 종류가 없는 하위 작업만 있을 때도 approve를 권했다. 처리: repair 1에서 고쳤다.
+
+## Repair 1
+
+- `bot_minimal.py`: 행마다 `kind_registered`를 두고, 승인 전 안내는 auto 판정이고 등록된 작업 종류인 하위 작업이 있을 때만 approve를 권하며 문구에 그 조건을 적었다.
+- `run_smoke_tests.py`: 이 task가 더한 검사 두 개(승인 전 목록, 상태별 다음 명령)에 `kind_registered`와 "auto지만 등록된 작업 종류 없음" 경우를 더했다. 기존 검사는 바꾸지 않았다.
+- SOP 목표 진행 상황 문단의 승인 전 안내 설명에 같은 조건을 적었다.
+- `repair_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+- repair 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0, Worker smoke `total=853 failed=0`(같은 46자 임시 보고 경로, 실제 reports 폴더 140개 그대로, 임시 폴더는 지움).

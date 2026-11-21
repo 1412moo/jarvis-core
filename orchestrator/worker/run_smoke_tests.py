@@ -2620,6 +2620,7 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
               pending.get("result_type") == "goal_status" and pending.get("approved") is False
               and [row["id"] for row in pending.get("rows") or []] == [f"T{n}" for n in range(1, 9)]
               and pending_rows["T1"]["verdict"] == "auto" and pending_rows["T4"]["verdict"] == "needs_owner"
+              and pending_rows["T1"]["kind_registered"] is True and pending_rows["T4"]["kind_registered"] is False
               and all(not row["task_id"] for row in pending_rows.values())
               and pending.get("digest") == job.get("digest") and pending.get("plan_reason") == "", str(pending)[:600])
         pending_reply = bot._format_reply(pending)
@@ -2691,8 +2692,10 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
               and "`/go task-9999-x recover`" in next_of["DOING"]
               and "`/go task-9999-x resume`" in next_of["FAILED"] and next_of["DONE"].startswith("연결된 task가 모두 DONE")
               and next_of["BLOCKED"].startswith("바로 보낼 명령이 없습니다")
-              and bot._goal_next_command(goal_id, [{"id": "T1", "verdict": "needs_owner", "task_id": ""}], False)
-              .startswith("auto 판정 하위 작업이 없어"), str(next_of))
+              and bot._goal_next_command(goal_id, [{"id": "T1", "verdict": "needs_owner", "kind_registered": True, "task_id": ""}], False)
+              .startswith("auto 판정이고 등록된 작업 종류인 하위 작업이 없어")
+              and bot._goal_next_command(goal_id, [{"id": "T1", "verdict": "auto", "kind_registered": False, "task_id": ""}], False)
+              .startswith("auto 판정이고 등록된 작업 종류인 하위 작업이 없어"), str(next_of))
 
         # A plan with nothing to create makes no task: no kind, a title the task record cannot hold
         # (a zero-width character), and a sub-task that depends on one left out.
