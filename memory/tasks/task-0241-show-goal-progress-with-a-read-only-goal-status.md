@@ -5,7 +5,7 @@
 - status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-21 09:08 UTC`
-- updated_at: `2026-11-21 15:27 UTC`
+- updated_at: `2026-11-21 15:34 UTC`
 - summary: `/goal approve로 task가 만들어진 뒤 하위 작업마다 어디까지 왔는지 한 번에 볼 수 없었다. Owner 전용 읽기 전용 명령 /goal <goal-id> status가 하위 작업마다 판정, 연결된 task와 그 상태를 보이고 계획 순서상 다음에 보낼 Owner 명령 하나를 알린다. task 생성, 상태 변경, 실행, 팀장·Worker 호출은 없다.`
 - completion_evidence: `candidate 6d0d8693fccd6d933badc114a8f9ef6b120e83ca (repair 1): Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Radar, Studyroom and Research Council smoke, no-secrets, Worker smoke 853/0 with a temporary report folder); Owner final approval`
 - source_command: `Owner 지시: 로드맵 2단계 /goal <goal-id> status 제안 범위로 진행 (Claude Code 세션)`
@@ -160,3 +160,13 @@ history 한 줄은 승인 범위에 없어 넣지 않았다.
 ## Complete
 
 Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan-history.md`는 바꾸지 않았다. push와 봇 재시작은 하지 않는다.
+
+## 실사용 확인 (실제 봇, 2026-11-22)
+
+Owner의 "봇 재시작해" 지시로, 진행 중인 Worker와 DOING task가 없음을 확인한 뒤 감시 스크립트(`scripts/discord_bot_service.ps1 -Run`)는 그대로 두고 봇 프로세스만 끝냈다. 감시 스크립트가 10초 뒤 main 체크아웃에서 봇(`bot_minimal.py`, PID 15492)을 `2026-11-22 00:30:31 +0900`에 다시 띄웠고, 그 시점 main HEAD는 이 task의 DONE checkpoint `906364814e9b3e15229b87cb9369173e52fe4163`이다. 시작 점검은 `worker_running=False stalled=0 orphaned=0 other_doing=0`이었다. `jarvis.bat`는 쓰지 않았다.
+
+- 명령: Owner가 Discord에서 `/goal goal-20261121-041038-712 status`를 보냈다(task-0240 실사용 확인에서 만든 dry-run 목표, 승인하지 않음).
+- Discord 메시지(Owner가 붙여 준 원문): 계획 hash `272f9832567d`, 판정 `policy-gate-v0-dry-run`, 목표 문장, "승인: 승인 전", 하위 작업 2개(T1 `[needs_owner]` → task 없음, T2 `[forbidden]` → task 없음). 다음 명령 줄은 "auto 판정이고 등록된 작업 종류인 하위 작업이 없어 승인으로 만들 task가 없습니다. 하위 작업은 Owner가 따로 지시합니다", 마지막 줄은 "읽기만 했습니다. task 생성, 상태 변경, 실행은 하지 않았습니다."였다.
+- 실행 뒤 계획 파일은 5319바이트, 수정 시각 `2026-11-21 13:11:17 +0900` 그대로이고, 이 목표에 연결된 task는 없으며 main 작업 트리도 그대로다(`jarvis.bat`만 untracked).
+- 확인한 것: 실제 봇에서 Owner의 status 명령이 승인 전 계획을 계획 순서대로 판정과 함께 보이고, auto이면서 등록된 작업 종류인 하위 작업이 없을 때 approve를 권하지 않으며(repair 1), 아무것도 쓰지 않는다.
+- 확인하지 못한 것: 승인 뒤 연결된 task와 상태, `/go` 다음 명령 답장(이 목표는 만들 task가 없어 승인할 수 없다. smoke의 승인 뒤 검사가 대신한다). 붙여 준 원문에서 하위 작업 줄이 한 줄로 이어져 보이는 것이 Discord 표시 그대로인지 복사 과정 때문인지는 확인하지 못했다.
