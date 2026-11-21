@@ -1,0 +1,96 @@
+# task-0241-show-goal-progress-with-a-read-only-goal-status
+
+- id: `task-0241-show-goal-progress-with-a-read-only-goal-status`
+- title: `Show goal progress with a read-only goal status command`
+- status: `DOING`
+- repo: `jarvis-core`
+- created_at: `2026-11-21 09:08 UTC`
+- updated_at: `2026-11-21 12:10 UTC`
+- summary: `/goal approve로 task가 만들어진 뒤 하위 작업마다 어디까지 왔는지 한 번에 볼 수 없었다. Owner 전용 읽기 전용 명령 /goal <goal-id> status가 하위 작업마다 판정, 연결된 task와 그 상태를 보이고 계획 순서상 다음에 보낼 Owner 명령 하나를 알린다. task 생성, 상태 변경, 실행, 팀장·Worker 호출은 없다.`
+- source_command: `Owner 지시: 로드맵 2단계 /goal <goal-id> status 제안 범위로 진행 (Claude Code 세션)`
+
+## 기준선
+
+| 항목 | 값 |
+| --- | --- |
+| baseline | `ac9d9fe3aa6d341fd51191d9930a84c0ef31c3b3` (등록 시점 main HEAD = origin/main) |
+| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=0` (SOP §5 기본값) |
+| 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0241-goal-status`, 브랜치 `work/task-0241-goal-status`. main 체크아웃은 그대로 둔다 |
+
+## Owner 결정 (원문, 구현 승인)
+
+```text
+[Manager 질문]
+제안한 범위로 `/goal <id> status` task를 진행할까요?
+
+[Owner 답]
+진행해
+```
+
+질문 바로 앞의 보고는 로드맵 2단계로 `/goal <goal-id> status`를 제안했다. 하위 작업마다 번호와 제목, 현재 Policy Gate로 다시 낸 판정, 연결된 task와 그 상태(TODO, DOING, NEEDS_APPROVAL, FAILED, DONE)를 보이고, 계획 순서상 다음에 할 일 하나를 보인다. task 생성, 상태 변경, Worker나 팀장 호출이 없어 비용이 들지 않고, 저장소 밖 계획 파일과 task 기록만 읽는다. 권한은 지금 `/goal`처럼 Owner 전용이다. 바꿀 파일은 `adapters/discord/bot_minimal.py`(명령, 도움말 한 줄, self-check 검사), `orchestrator/worker/run_smoke_tests.py`(목표 관련 검사 추가만 하고 기존 검사는 그대로), SOP §10.1의 진입 명령 칸과 목표 계획 문단, task 기록이다. 다음 task 자동 시작, 판정 규칙 변경, Console 변경, push, 봇 재시작, `jarvis.bat`는 하지 않는다. 봇 코드가 안전 핵심 경로라서 수동 SOP로 진행한다.
+
+## 조사 (baseline 기준)
+
+- `bot_minimal._run_goal`은 goal id 뒤의 하위 명령으로 `approve`만 받고, 그 밖은 `usage:/goal <goal-id> approve`로 거절한다.
+- `_load_goal_plan`은 계획 파일을 승인과 같은 검사로 읽고, `_goal_task_ids`는 `memory/tasks`의 goal 필드로 하위 작업 → task id를 찾는다. 둘 다 쓰기가 없다.
+- 승인 뒤 `/go`는 task 기록의 지시 묶음만 읽으므로 계획 파일이 지워져도 task는 진행된다(기존 smoke "the plan file is not needed after the approval"). 그래서 진행 상황도 계획 파일 없이 보여야 한다.
+- `/goal` 관련 검사는 Worker smoke의 `goal_approve_flow`에 있다. Discord self-check suite에는 `/goal` 검사가 없었다.
+
+## 범위
+
+| 구분 | 경로 |
+| --- | --- |
+| owned | `adapters/discord/bot_minimal.py`(status 명령, 도움말 한 줄, 답장 형식, self-check 검사 하나), `orchestrator/worker/run_smoke_tests.py`(새 검사만), `docs/jarvis-multi-agent-sop-v0.1.md`(§10.1 진입 명령 칸, 목표 계획 문단과 목표 계획 승인 문단의 "계획 파일을 다시 읽는 곳" 문장, 새 목표 진행 상황 문단), 이 task 기록 |
+| deny | 다음 task 자동 시작·새 자동 실행, Policy Gate 판정 규칙, approve 동작, 기존 smoke·self-check 검사 수정·삭제, Console, master-plan, `docs/master-plan-history.md`, 다른 task 기록, `jarvis.bat`, `.env`, push, 봇 재시작 |
+
+## Start
+
+Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 만들었고, Start Preview(TODO → DOING, 실행 없음)를 확인한 뒤 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수(`preview_create_local_task`·`confirm_create_local_task`, `preview_task_transition`·`confirm_task_transition`)를 불렀다. 그 뒤 summary와 source_command를 이 task에 맞게 고치고 본문을 적었다.
+
+## 구현
+
+- `bot_minimal.py`
+  - `_run_goal`: goal id 뒤가 정확히 `status`면 `_run_goal_status`로 보낸다. 그 밖의 말은 지금처럼 `usage:/goal <goal-id> approve`다.
+  - `_run_goal_status(goal_id)`: `_load_goal_plan`으로 계획을 읽고 현재 Policy Gate(`policy_gate.judge_plan`)로 다시 판정한다. `_goal_task_ids`로 연결된 task를 찾아 `_read_task_metadata`로 상태를 읽는다. 행은 계획 순서(`plan.order`)이고, 계획에 없는 연결 task(계획 파일이 없을 때는 연결된 task 전부)는 뒤에 붙는다. 계획 파일도 연결된 task도 없으면 승인과 같은 사유(`goal_plan_not_found` 등)로 거절한다. 읽을 수 없는 task 기록(`_goal_task_ids`의 `?`)은 경고로 보이고 승인된 것으로 본다.
+  - `_goal_next_command`: 승인 전이면 `/goal <goal-id> approve`(auto 판정이 없으면 만들 task가 없다고 알림). 승인 뒤에는 계획 순서에서 처음 할 수 있는 것: `NEEDS_APPROVAL` → `/go <task-id> accept` 또는 `reject`, `DOING` → 기다림과 `recover` 안내, `FAILED` → `/go <task-id>` 또는 `resume`, 선행 task가 모두 `DONE`인 `TODO`(`_goal_dependency_error`) → `/go <task-id>`. 모두 `DONE`이면 그렇게 알리고, 그 밖에는 바로 보낼 명령이 없다고 알린다.
+  - `_format_goal_status_reply`: 한 메시지 2000자 이하(`_fit_head_tail`, 다음 명령과 "읽기만 했습니다" 줄은 자르지 않음). 제목은 50자까지.
+  - 도움말에 `/goal <goal-id> status` 한 줄. self-check suite에 `goal_status_command` 검사 하나(도움말 줄, 없는 goal id 거절, 다른 말의 usage).
+  - 쓰기, 잠금, 상태 전이, 팀장·Worker 호출은 없다.
+  - `_run_goal_approve` docstring의 "the only time the plan file is read"를 실행 경로 명령 기준으로 좁히고 status도 읽는다고 적었다(self-review 지적 1). 동작은 바꾸지 않았다.
+- `run_smoke_tests.py`: `goal_approve_flow` 안에 새 검사 9개(승인 전 목록·판정, 승인 전 다음 명령과 길이, Owner 전용·없는 id·다른 말·실패 기록, 아무것도 바뀌지 않음, 도움말, 승인 뒤 task와 상태, 승인 뒤 다음 명령, 상태별 다음 명령, 계획 파일 없을 때)를 더했다. 기존 검사는 바꾸지 않았다.
+- SOP §10.1: 진입 명령 칸에 `/goal <goal-id> status`를 더하고, 목표 계획 승인 문단 다음에 "목표 진행 상황(task-0241)" 문단을 더했다. 목표 계획 문단의 "계획 파일을 다시 읽는 것은 ... 승인 한 번뿐"과 목표 계획 승인 문단의 "승인 뒤 계획 파일은 다시 읽지 않는다"를 status도 읽는다는 뜻으로 고쳤다(self-review 지적 1).
+- Manager 해석: usage 사유 코드 `usage:/goal <goal-id> approve`는 기존 검사("a goal id is never planned as a goal, and approve is its only sub-command")를 바꾸지 않기 위해 그대로 두었다. 그 검사 이름은 이제 status도 있어 문장이 조금 좁지만 단언은 모두 그대로 맞다. 도움말과 SOP가 status를 알린다.
+
+## Implementer 검증 (작업 트리, candidate 전)
+
+- SOP validator PASS(negative_checks=176, negative_failures=0), Discord `--self-check-suite` rc=0(`goal_status_command` ok, total 110), `git diff --check` 통과.
+- Worker smoke `total=853 failed=0`(baseline 844 + 새 검사 9개). 실행 때 `JARVIS_REPORT_DIR`와 `JARVIS_USAGE_LOG`를 46자 임시 경로로 돌려 실제 reports 폴더(실행 전후 140개)와 사용량 로그를 바꾸지 않았고, 임시 폴더는 지웠다.
+- Console self-test·smoke, intake·Radar·Studyroom·Research Council smoke, `check_no_secrets.py`는 QA에서 fresh worktree로 돌린다.
+
+## Manager 요약
+
+각 행의 "출처" 칸이 인용한 원문 블록의 제목이다. 인용은 그 블록의 문장을 그대로 옮겼고, 해석은 오른쪽 칸에만 적는다.
+
+| # | 출처 | 원문 인용 | Manager 해석과 충족 |
+| --- | --- | --- | --- |
+| A1 | Owner 결정 (원문, 구현 승인) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A2 | Owner 결정 (원문, 구현 승인) | "제안한 범위로 `/goal <id> status` task를 진행할까요?" | A4 답의 질문. 범위는 구현 승인 블록 아래 문단(A5~A11) |
+| A3 | Owner 결정 (원문, 구현 승인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A4 | Owner 결정 (원문, 구현 승인) | "진행해" | 구현 승인. 범위는 A5~A11의 제안 그대로이며 push, 봇 재시작은 포함하지 않는다 |
+| A5 | Owner 결정 (원문, 구현 승인) | "질문 바로 앞의 보고는 로드맵 2단계로 `/goal <goal-id> status`를 제안했다." | 로드맵 2단계만 했다. 3~6단계(사용량 상한, 자동 시작, 첫 core kind, 로컬 LLM)는 범위 밖이다 |
+| A6 | Owner 결정 (원문, 구현 승인) | "하위 작업마다 번호와 제목, 현재 Policy Gate로 다시 낸 판정, 연결된 task와 그 상태(TODO, DOING, NEEDS_APPROVAL, FAILED, DONE)를 보이고, 계획 순서상 다음에 할 일 하나를 보인다." | `_run_goal_status`가 `plan.order` 순서로 번호·제목·`judge_plan` 판정·연결 task·상태를 담고, `_goal_next_command`가 다음 명령 하나를 고른다. smoke의 승인 전·승인 뒤·상태별 검사가 확인한다 |
+| A7 | Owner 결정 (원문, 구현 승인) | "task 생성, 상태 변경, Worker나 팀장 호출이 없어 비용이 들지 않고, 저장소 밖 계획 파일과 task 기록만 읽는다." | 쓰기·잠금·상태 전이·호출이 없다. smoke "goal status: asking changed nothing"이 HEAD·task 파일·worktree·잠금이 그대로임을 확인한다. 계획 폴더가 저장소 안이면 `_load_goal_plan`이 읽지 않는다 |
+| A8 | Owner 결정 (원문, 구현 승인) | "권한은 지금 `/goal`처럼 Owner 전용이다." | `/goal`이 `PRIVILEGED_COMMANDS`에 있어 그대로 Owner 전용이다. smoke가 Owner 아닌 사용자 거절을 확인한다 |
+| A9 | Owner 결정 (원문, 구현 승인) | "바꿀 파일은 `adapters/discord/bot_minimal.py`(명령, 도움말 한 줄, self-check 검사), `orchestrator/worker/run_smoke_tests.py`(목표 관련 검사 추가만 하고 기존 검사는 그대로), SOP §10.1의 진입 명령 칸과 목표 계획 문단, task 기록이다." | 변경 파일은 이 넷뿐이다. SOP는 진입 명령 칸에 status를 더하고, 목표 계획 문단과 목표 계획 승인 문단에서 계획 파일을 다시 읽는 곳을 말하는 문장 두 개를 고쳤으며, 그 문단들 다음에 새 목표 진행 상황 문단을 더했다. 기존 smoke·self-check 검사는 바꾸지 않았고 usage 사유 코드도 그대로 두었다(구현 절 Manager 해석) |
+| A10 | Owner 결정 (원문, 구현 승인) | "다음 task 자동 시작, 판정 규칙 변경, Console 변경, push, 봇 재시작, `jarvis.bat`는 하지 않는다." | 모두 하지 않았다. `policy_gate.py`, approve 코드, Console은 바뀌지 않았다 |
+| A11 | Owner 결정 (원문, 구현 승인) | "봇 코드가 안전 핵심 경로라서 수동 SOP로 진행한다." | self-review → candidate → Reviewer → QA → Owner 최종 승인 순서로 진행한다 |
+
+## Self-review
+
+Owner가 worktree에서 `/jarvis-self-review task-0241-show-goal-progress-with-a-read-only-goal-status ac9d9fe3aa6d341fd51191d9930a84c0ef31c3b3`를 실행했다. 사전 조건 3개는 통과했고 지적은 major 1건, minor 2건이었다. 모두 candidate 전에 고쳤다.
+
+1. (major) SOP 목표 계획 문단의 "계획 파일을 다시 읽는 것은 아래 목표 계획 승인 한 번뿐이다(task-0229)", 승인 문단의 "승인 뒤 계획 파일은 다시 읽지 않는다", `_run_goal_approve` docstring의 "the only time the plan file is read"가 status의 읽기와 어긋났다. 고침: 세 곳을 status도 읽는다는 뜻으로 고쳤다(승인과 `/go`는 그대로 다시 읽지 않는다). 동작은 바꾸지 않았다.
+2. (minor) 범위 owned 행과 A9가 승인 문구의 "목표 계획 문단"을 새 문단으로 바꿔 적었다. 고침: owned 행과 A9에 기존 문단에서 고친 문장과 새 문단을 함께 적었다.
+3. (minor) 새 SOP 문단이 "연결된 task 기록만 읽어"라고 적었지만, `_goal_task_ids`는 연결된 task를 찾으려고 `memory/tasks`의 기록을 훑는다. 고침: "task 기록(연결된 task를 찾으려고 `memory/tasks`의 task 기록을 훑음)만 읽어"로 고쳤다.
+
+고친 뒤 SOP validator, Discord `--self-check-suite`, preflight `--require-quotes`를 다시 돌려 모두 PASS(self-check rc=0)였다. 코드 변경은 docstring뿐이라 Worker smoke(`total=853 failed=0`)는 다시 돌리지 않았고 QA에서 다시 돈다.

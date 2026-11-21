@@ -817,6 +817,7 @@ def _run_help(command_text: str) -> dict[str, Any]:
             "자비스, <요청> (또는 봇 멘션 뒤 요청) - `/work <요청>`과 같음 (Owner)",
             "/goal <목표> - 팀장이 목표를 하위 작업으로 나누고 작업마다 정책 판정(auto/needs_owner/forbidden)을 보임. 계획만, task 생성·실행 없음 (Owner)",
             "/goal <goal-id> approve - 목표 계획 승인: auto 판정이고 등록된 작업 종류인 하위 작업만 TODO task로 만듦. 실행은 task마다 /go (Owner)",
+            "/goal <goal-id> status - 목표 진행 상황: 하위 작업마다 판정, 연결된 task와 그 상태, 다음 명령 하나. 읽기만 함, task 생성·상태 변경·실행 없음 (Owner)",
             "/go <task-id> - 작업 승인 및 Claude Worker 실행 (Owner)",
             "/go <task-id> resume - 실패한 시도의 변경을 현재 main 위에서 이어서 검증 (Owner)",
             "/go <task-id> accept - 최종 승인: 확인 대기 중인 candidate를 QA 재확인 뒤 main에 반영 (Owner)",
@@ -1986,7 +1987,10 @@ def _run_goal(command_text: str) -> dict[str, Any]:
         return _error_payload("usage:/goal <목표>")
     words = goal.split()
     if GOAL_ID_PATTERN.fullmatch(words[0]):
-        # task-0229: a goal id is never planned as a goal text; the only sub-command is approve.
+        # task-0229: a goal id is never planned as a goal text; the sub-commands are approve and
+        # task-0241 status. The usage reason stays the task-0229 code.
+        if words[1:] == ["status"]:
+            return _run_goal_status(words[0])
         if words[1:] != ["approve"]:
             return _error_payload("usage:/goal <goal-id> approve")
         return _run_goal_approve(words[0])
@@ -2237,7 +2241,8 @@ def _run_goal_approve(goal_id: str) -> dict[str, Any]:
     Reads the plan file, checks it against its own hash, judges it again with the current Policy
     Gate and writes one TODO task for each sub-task that has a registered kind and an auto verdict.
     Each task record gets the Owner's goal text and the lead's brief for its sub-task, so this is
-    the only time the plan file is read. Every other sub-task is listed and left out. Nothing runs:
+    the only time a run-path command reads the plan file (task-0241: the read-only status command
+    also reads it, and writes nothing). Every other sub-task is listed and left out. Nothing runs:
     each task still starts with /go and reaches main only through accept. A goal that already has
     a task is refused.
     """
@@ -2400,6 +2405,112 @@ def _format_goal_approve_reply(result: dict[str, Any]) -> str:
             "main 반영은 지금처럼 `/go <task-id> accept`로만 합니다."
         )
     return _fit_message("\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# task-0241: read-only progress of one goal
+# ---------------------------------------------------------------------------
+GOAL_STATUS_TITLE_CHARS = 50
+
+
+def _goal_next_command(goal_id: str, rows: list[dict[str, str]], approved: bool) -> str:
+    """task-0241: the one Owner command that comes next in plan order, or what is waited on. Only
+    names a command; nothing is run or changed here."""
+
+    if not approved:
+        if any(row.get("verdict") == policy_gate.AUTO for row in rows):
+            return f"`/goal {goal_id} approve` (승인 전입니다. auto 판정 하위 작업만 TODO task가 됩니다)"
+        return "auto 판정 하위 작업이 없어 승인으로 만들 task가 없습니다. 하위 작업은 Owner가 따로 지시합니다"
+    linked = [row for row in rows if row.get("task_id")]
+    for row in linked:
+        task_id, status = row["task_id"], row.get("status", "")
+        if status == "NEEDS_APPROVAL":
+            return f"`/go {task_id} accept` 또는 `/go {task_id} reject` (최종 확인 대기)"
+        if status == "DOING":
+            return f"`{task_id}` 실행 중(DOING)입니다. 결과를 기다립니다. Worker 없이 멈췄으면 `/go {task_id} recover`"
+        if status == "FAILED":
+            return f"`/go {task_id}` (다시 실행) 또는 `/go {task_id} resume` (실패한 변경을 이어서)"
+        if status == "TODO" and not _goal_dependency_error(REPO_ROOT / "memory" / "tasks" / f"{task_id}.md"):
+            return f"`/go {task_id}`"
+    if linked and all(row.get("status") == "DONE" for row in linked):
+        return "연결된 task가 모두 DONE입니다"
+    return "바로 보낼 명령이 없습니다 (선행 task가 DONE이 아니거나 다른 상태입니다)"
+
+
+def _run_goal_status(goal_id: str) -> dict[str, Any]:
+    """task-0241: `/goal <goal-id> status`, the progress of one goal. Reads the plan file (judged
+    again with the current Policy Gate, as approve does) and the task records linked to the goal.
+    Writes nothing: no task, no status change, no lock, no lead or Worker call. After an approval the
+    plan file is not needed, so the linked tasks are still shown when it is gone."""
+
+    record, plan, plan_reason = _load_goal_plan(goal_id)
+    linked = _goal_task_ids(goal_id)
+    unreadable = linked.pop("?", "")
+    if plan is None and not linked and not unreadable:
+        return _error_payload(plan_reason)
+    tasks_dir = REPO_ROOT / "memory" / "tasks"
+
+    def task_meta(task_id: str) -> dict[str, str]:
+        path = tasks_dir / f"{task_id}.md"
+        return (_read_task_metadata(path) or {}) if path.is_file() else {}
+
+    rows: list[dict[str, str]] = []
+    result: dict[str, Any] = {"result_type": "goal_status", "goal_id": goal_id, "plan_reason": plan_reason}
+    if plan is not None and record is not None:
+        verdict = policy_gate.judge_plan(plan, str(record["goal"]))
+        result.update(goal=str(record["goal"]), digest=goal_plan.plan_digest(plan), policy_version=verdict.policy_version)
+        for sub_id in plan.order:
+            sub = plan.task(sub_id)
+            judged = verdict.of(sub_id)
+            task_id = linked.pop(sub_id, "")
+            rows.append({
+                "id": sub_id,
+                "title": sub.title,
+                "verdict": judged.verdict if judged else "unjudged",
+                "task_id": task_id,
+                "status": (task_meta(task_id).get("status") or "unknown") if task_id else "",
+            })
+    for sub_id, task_id in sorted(linked.items()):
+        # A linked task the plan does not name (or every linked task when the plan file is gone).
+        meta = task_meta(task_id)
+        rows.append({"id": sub_id, "title": meta.get("title", ""), "verdict": "", "task_id": task_id,
+                     "status": meta.get("status") or "unknown"})
+    approved = any(row.get("task_id") for row in rows) or bool(unreadable)
+    result.update(rows=rows, approved=approved, unreadable=unreadable,
+                  next=_goal_next_command(goal_id, rows, approved))
+    return result
+
+
+def _format_goal_status_reply(result: dict[str, Any]) -> str:
+    """task-0241: one message of at most 2000 characters for `/goal <goal-id> status`."""
+
+    rows = result.get("rows") or []
+    if result.get("digest"):
+        head = (f"📋 목표 진행 상황 `{result.get('goal_id')}` (계획 hash `{str(result.get('digest'))[:12]}`, "
+                f"판정 `{result.get('policy_version')}`)")
+    else:
+        head = f"📋 목표 진행 상황 `{result.get('goal_id')}`"
+    lines = [head]
+    if result.get("goal"):
+        lines.append(f"- 목표: {_discord_safe(str(result.get('goal')))[:200]}")
+    linked_count = sum(1 for row in rows if row.get("task_id"))
+    lines.append(f"- 승인: {'승인됨, 연결된 task ' + str(linked_count) + '개' if result.get('approved') else '승인 전'}")
+    lines.append(f"- 하위 작업 {len(rows)}개:")
+    for row in rows:
+        title = _discord_safe(str(row.get("title") or ""))[:GOAL_STATUS_TITLE_CHARS]
+        verdict = f" [{row['verdict']}]" if row.get("verdict") else ""
+        task = f" → `{row['task_id']}` {row.get('status')}" if row.get("task_id") else " → task 없음"
+        lines.append(f"  · {row.get('id')} {title}{verdict}{task}")
+    if result.get("plan_reason"):
+        lines.append(f"⚠️ 계획 파일을 읽지 못했습니다(`{_discord_safe(str(result.get('plan_reason')))}`). "
+                     "task 기록에서 찾은 task만 보입니다.")
+    if result.get("unreadable"):
+        lines.append(f"⚠️ 읽을 수 없는 task 기록이 있습니다: `{_discord_safe(str(result.get('unreadable')))}`")
+    tail = [
+        f"▶️ 다음: {result.get('next')}",
+        "ℹ️ 읽기만 했습니다. task 생성, 상태 변경, 실행은 하지 않았습니다.",
+    ]
+    return _fit_head_tail(lines, tail)
 
 
 def _run_goal_job(goal: str) -> dict[str, Any]:
@@ -3918,6 +4029,8 @@ def _format_reply(pipeline_result: dict[str, Any]) -> str:
         return "\n\n".join(_goal_reply_messages(pipeline_result))
     if result_type == "goal_approved":
         return _format_goal_approve_reply(pipeline_result)
+    if result_type == "goal_status":
+        return _format_goal_status_reply(pipeline_result)
     if result_type == "help":
         lines = pipeline_result.get("lines") or []
         body = "\n".join(f"- {line}" for line in lines) if lines else "- (없음)"
@@ -4854,6 +4967,16 @@ def _run_self_check_suite() -> dict[str, Any]:
                 and help_usage_error.get("reason") == "usage:/help"
             )
             _record("help_usage_error", help_usage_error_ok, f"result={help_usage_error}")
+
+            # task-0241: the read-only goal status command is listed and refuses a goal it cannot find.
+            goal_status_missing = _run_command("/goal goal-20990101-000000-000 status")
+            goal_status_ok = (
+                any(str(line).startswith("/goal <goal-id> status - ") for line in (help_result.get("lines") or []))
+                and goal_status_missing.get("result_type") == "error"
+                and goal_status_missing.get("reason") == "goal_plan_not_found"
+                and _run_command("/goal goal-20990101-000000-000 status x").get("reason") == "usage:/goal <goal-id> approve"
+            )
+            _record("goal_status_command", goal_status_ok, f"result={goal_status_missing}")
 
             today_ymd = datetime.now(UTC).strftime("%Y-%m-%d")
             _write_task("task-0101-retro-done", "DONE", f"{today_ymd} 10:00 UTC", title="retro done item")

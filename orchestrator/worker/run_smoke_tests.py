@@ -2613,6 +2613,29 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
         bot.GOAL_PLAN_DIR = plan_dir
         check("goal approve: every refusal created no task and changed nothing", tree_state() == before)
 
+        # task-0241: `/goal <goal-id> status` reads the plan and the linked tasks and writes nothing.
+        pending = bot._run_command(f"/goal {goal_id} status")
+        pending_rows = {row["id"]: row for row in pending.get("rows") or []}
+        check("goal status: before approval every sub-task is listed in plan order with its verdict and no task",
+              pending.get("result_type") == "goal_status" and pending.get("approved") is False
+              and [row["id"] for row in pending.get("rows") or []] == [f"T{n}" for n in range(1, 9)]
+              and pending_rows["T1"]["verdict"] == "auto" and pending_rows["T4"]["verdict"] == "needs_owner"
+              and all(not row["task_id"] for row in pending_rows.values())
+              and pending.get("digest") == job.get("digest") and pending.get("plan_reason") == "", str(pending)[:600])
+        pending_reply = bot._format_reply(pending)
+        check("goal status: before approval the next command is the approval, within one message",
+              pending.get("next", "").startswith(f"`/goal {goal_id} approve`") and "승인 전" in pending_reply
+              and "읽기만 했습니다" in pending_reply and len(pending_reply) <= bot.DISCORD_MESSAGE_CHARS, pending_reply)
+        check("goal status: only the Owner may ask, an unknown goal is refused, other words are still the usage",
+              bot._authorize_command(f"/goal {goal_id} status", "not-the-owner")[0] is False
+              and bot._run_command("/goal goal-20990101-000000-000 status").get("reason") == "goal_plan_not_found"
+              and bot._run_command(f"/goal {goal_id} status now").get("reason") == "usage:/goal <goal-id> approve"
+              and bot._run_command(f"/goal {failed_id} status").get("reason") == "goal_plan_failed_record")
+        check("goal status: asking changed nothing", tree_state() == before and not bot._worker_running()
+              and not claude_lead._LEAD_LOCK.locked())
+        check("goal status: the help lists the status command",
+              any(str(line).startswith("/goal <goal-id> status - ") for line in bot._run_help("/help").get("lines") or []))
+
         approved = bot._run_command(f"/goal {goal_id} approve")
         created = {item["id"]: item for item in approved.get("created") or []}
         skipped = {item["id"]: item["reason"] for item in approved.get("skipped") or []}
@@ -2649,6 +2672,27 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
               and "`/go <task-id>`" in reply and "accept" in reply and len(reply) <= bot.DISCORD_MESSAGE_CHARS, reply)
         check("goal approve: a second approval of the same goal is refused and creates nothing",
               bot._run_command(f"/goal {goal_id} approve").get("reason") == "goal_already_approved" and tree_state() == after)
+        progress = bot._run_command(f"/goal {goal_id} status")
+        progress_rows = {row["id"]: row for row in progress.get("rows") or []}
+        check("goal status: after approval each task is shown with its status and the left-out sub-tasks without one",
+              progress.get("approved") is True
+              and {sub: (progress_rows[sub]["task_id"], progress_rows[sub]["status"]) for sub in ("T1", "T2", "T3")}
+              == {sub: (ids[sub], "TODO") for sub in ("T1", "T2", "T3")}
+              and all(not progress_rows[sub]["task_id"] for sub in ("T4", "T5", "T6", "T7", "T8")), str(progress)[:600])
+        progress_reply = bot._format_reply(progress)
+        check("goal status: the next command is /go for the first task whose prerequisites are DONE",
+              progress.get("next") == f"`/go {ids['T1']}`" and f"`/go {ids['T1']}`" in progress_reply
+              and all(ids[sub] in progress_reply for sub in ("T1", "T2", "T3"))
+              and len(progress_reply) <= bot.DISCORD_MESSAGE_CHARS and tree_state() == after, progress_reply)
+        next_of = {status: bot._goal_next_command(goal_id, [{"id": "T1", "task_id": "task-9999-x", "status": status}], True)
+                   for status in ("NEEDS_APPROVAL", "DOING", "FAILED", "DONE", "BLOCKED")}
+        check("goal status: the next command follows the task status",
+              next_of["NEEDS_APPROVAL"].startswith("`/go task-9999-x accept` 또는 `/go task-9999-x reject`")
+              and "`/go task-9999-x recover`" in next_of["DOING"]
+              and "`/go task-9999-x resume`" in next_of["FAILED"] and next_of["DONE"].startswith("연결된 task가 모두 DONE")
+              and next_of["BLOCKED"].startswith("바로 보낼 명령이 없습니다")
+              and bot._goal_next_command(goal_id, [{"id": "T1", "verdict": "needs_owner", "task_id": ""}], False)
+              .startswith("auto 판정 하위 작업이 없어"), str(next_of))
 
         # A plan with nothing to create makes no task: no kind, a title the task record cannot hold
         # (a zero-width character), and a sub-task that depends on one left out.
@@ -2688,6 +2732,12 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
         plan_file.unlink()
         check("goal go: the plan file is not needed after the approval",
               bot._goal_brief_for(t1_path)[2] == "" and bot._goal_brief_for(t1_path)[1] == goal_text)
+        orphan = bot._run_command(f"/goal {goal_id} status")
+        check("goal status: without the plan file the linked tasks are still shown, with the reason",
+              orphan.get("result_type") == "goal_status" and orphan.get("plan_reason") == "goal_plan_not_found"
+              and sorted(row["task_id"] for row in orphan.get("rows") or []) == sorted(ids.values())
+              and orphan.get("next") == f"`/go {ids['T1']}`"
+              and "goal_plan_not_found" in bot._format_reply(orphan), str(orphan)[:600])
         edits = {
             "an edited instruction": (t1_text.replace("glossary.json의 표기를 맞춘다", "저장소 전체를 고친다"), "goal_brief_mismatch"),
             "an edited goal": (t1_text.replace(goal_text, goal_text + " 그리고 push"), "goal_brief_mismatch"),
