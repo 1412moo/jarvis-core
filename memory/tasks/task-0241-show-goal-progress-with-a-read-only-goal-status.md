@@ -2,11 +2,12 @@
 
 - id: `task-0241-show-goal-progress-with-a-read-only-goal-status`
 - title: `Show goal progress with a read-only goal status command`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-21 09:08 UTC`
-- updated_at: `2026-11-21 12:40 UTC`
+- updated_at: `2026-11-21 15:27 UTC`
 - summary: `/goal approve로 task가 만들어진 뒤 하위 작업마다 어디까지 왔는지 한 번에 볼 수 없었다. Owner 전용 읽기 전용 명령 /goal <goal-id> status가 하위 작업마다 판정, 연결된 task와 그 상태를 보이고 계획 순서상 다음에 보낼 Owner 명령 하나를 알린다. task 생성, 상태 변경, 실행, 팀장·Worker 호출은 없다.`
+- completion_evidence: `candidate 6d0d8693fccd6d933badc114a8f9ef6b120e83ca (repair 1): Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Radar, Studyroom and Research Council smoke, no-secrets, Worker smoke 853/0 with a temporary report folder); Owner final approval`
 - source_command: `Owner 지시: 로드맵 2단계 /goal <goal-id> status 제안 범위로 진행 (Claude Code 세션)`
 
 ## 기준선
@@ -100,6 +101,10 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 | A13 | Owner 결정 (원문, Reviewer 지적 범위 확인) | "Reviewer가 minor 지적 2건을 냈어요. (1) SOP에서 승인 문구에 이름이 나온 '목표 계획 문단' 말고도, 옆의 '목표 계획 승인 문단' 문장 하나를 고치고 '목표 진행 상황' 문단을 새로 더했어요. 이게 승인 범위 안인지 Owner 확인이 필요하다고 해요. (2) 다음 명령 안내가 '등록된 작업 종류' 조건을 빠뜨려서, 코드를 고칠 거예요. 1번은 어떻게 할까요?" | A15 답의 질문. 첫 Reviewer 지적 2건 중 1번(SOP 범위)은 Owner 확인, 2번(다음 명령 조건)은 코드 수정 |
 | A14 | Owner 결정 (원문, Reviewer 지적 범위 확인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
 | A15 | Owner 결정 (원문, Reviewer 지적 범위 확인) | "범위에 포함 (Recommended)" | SOP 목표 계획 승인 문단의 문장 수정과 새 목표 진행 상황 문단은 승인 범위다(A9). SOP 범위는 되돌리지 않고 repair 1은 2번만 고친다 |
+| A16 | Owner 결정 (원문, 최종 승인) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A17 | Owner 결정 (원문, 최종 승인) | "task-0241을 최종 승인할까요, 아니면 보류할까요?" | A19 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A18 | Owner 결정 (원문, 최종 승인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A19 | Owner 결정 (원문, 최종 승인) | "승인" | 최종 승인. DONE 처리와 main ff-only 반영을 한다. history 한 줄, push, 봇 재시작은 포함하지 않는다 |
 
 ## Self-review
 
@@ -125,3 +130,33 @@ FINDINGS(minor 2):
 - SOP 목표 진행 상황 문단의 승인 전 안내 설명에 같은 조건을 적었다.
 - `repair_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
 - repair 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0, Worker smoke `total=853 failed=0`(같은 46자 임시 보고 경로, 실제 reports 폴더 140개 그대로, 임시 폴더는 지움).
+
+## Reviewer 결과 (candidate `6d0d8693fccd6d933badc114a8f9ef6b120e83ca`)
+
+verdict PASS, findings 없음, self_deviations 없음. 이 절부터 아래 Complete 절까지는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다. Reviewer unverified(Worker smoke, Discord self-check, SOP validator, Console·앱 smoke와 check_no_secrets, 실행 중 Owner 전용 판정)는 아래 QA에서 실행해 확인했다(Owner 전용 판정은 smoke의 `_authorize_command` 검사). 저장소 밖 실행 기록(Console Start, self-review 실행)은 git으로 확인할 수 없는 항목으로 남는다.
+
+## QA 결과 (candidate `6d0d8693fccd6d933badc114a8f9ef6b120e83ca`)
+
+- 저장소 밖 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 실행 전 작업 트리 깨끗(ignored 포함), baseline 대비 변경 파일 4개(범위 owned 행 안), `jarvis.bat` 트리에 없음. QA worktree는 지웠다.
+- `git diff --check` 통과, 사전 점검 `--require-quotes` PASS, SOP validator PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, Research Council smoke rc=0, `check_no_secrets.py` PASS, Worker smoke `total=853 failed=0`.
+- Worker smoke는 `JARVIS_REPORT_DIR`와 `JARVIS_USAGE_LOG`를 46자 임시 경로로 돌려 실행했다. 실제 reports 폴더는 실행 전후 140개로 같았고 임시 폴더는 지웠다.
+- 실행 뒤 QA worktree에 ignored `apps/research-council/artifacts/`(Research Council smoke 산출물)만 생겼고 worktree와 함께 지웠다.
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(SOP §10.1 변경이 candidate에 들어 있다).
+- 확인하지 못한 것: 실제 봇에서의 `/goal <goal-id> status` 답장(봇 재시작 뒤 적용된다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0241을 최종 승인할까요, 아니면 보류할까요?
+
+[Owner 답]
+승인
+```
+
+history 한 줄은 승인 범위에 없어 넣지 않았다.
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan-history.md`는 바꾸지 않았다. push와 봇 재시작은 하지 않는다.
