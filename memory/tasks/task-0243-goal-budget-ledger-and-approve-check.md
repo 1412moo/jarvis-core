@@ -2,11 +2,11 @@
 
 - id: `task-0243-goal-budget-ledger-and-approve-check`
 - title: `Goal budget ledger with budget set, raise and approve check (goal budget stage 1)`
-- status: `TODO`
+- status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 15:59 UTC`
-- updated_at: `2026-11-23 15:59 UTC`
-- summary: `목표 예산 통제 1단계. 저장소 밖 목표별 append-only 예산 장부, Owner 전용 /goal <goal-id> budget <USD> 명령(처음 지정과 증액만, 정수 센트, $0.01~$100.00), 예산이 없거나 장부를 쓸 수 없으면 /goal <goal-id> approve 거절, approval_recorded 기록과 5개 항목 재사용 규칙, /goal <goal-id> status의 예산·승인 기록 상태 표시를 더한다. 실행 차단, Worker·Reviewer 호출, /go, /work, 사용량 기록 형식은 바꾸지 않는다. 지금은 TODO 등록만 했고 구현은 별도의 범위 승인 뒤에 시작한다.`
+- updated_at: `2026-11-23 18:04 UTC`
+- summary: `목표 예산 통제 1단계. 저장소 밖 목표별 append-only 예산 장부, Owner 전용 /goal <goal-id> budget <USD> 명령(처음 지정과 증액만, 정수 센트, $0.01~$100.00), 예산이 없거나 장부를 쓸 수 없으면 /goal <goal-id> approve 거절, approval_recorded 기록과 5개 항목 재사용 규칙, /goal <goal-id> status의 예산·승인 기록 상태 표시를 더한다. 실행 차단, Worker·Reviewer 호출, /go, /work, 사용량 기록 형식은 바꾸지 않는다.`
 - source_command: `Owner 지시: 목표 예산 1단계 task 등록안 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -17,6 +17,42 @@
 | 중복 task | `memory/tasks/`에서 `goal_budget`, `goal-budget`, `목표 예산`을 검색해 task-0242 기록(비범위로 언급) 외에는 없음 |
 | 대기 중인 Worker task | `NEEDS_APPROVAL` 상태 task 없음 |
 | 승인 범위 | TODO 등록만. 구현, 브랜치·worktree, Start, 봇 재시작, push는 승인되지 않았다 |
+
+## 기준선
+
+| 항목 | 값 |
+| --- | --- |
+| baseline | `619401601518ebbd0c9f8f6d03840843266f9877` (구현 시작 시점 main HEAD, 등록 커밋. origin/main보다 1커밋 앞, 미push) |
+| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=0` (SOP §5 기본값) |
+| 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0243-goal-budget`, 브랜치 `work/task-0243-goal-budget`. main 체크아웃은 그대로 둔다 |
+
+## Owner 결정 (원문, 구현 범위 승인)
+
+```text
+[Manager 질문]
+task-0243 구현을 이 범위로 시작할까요?
+
+[Owner 답]
+범위 승인, 진행해.
+task-0243에 등록된 A~G 설계와 승인된 변경 파일 및 테스트 범위 안에서만 구현해 주세요.
+기존에 확정한 정책과 예외 처리 규칙을 그대로 지켜 주세요.
+구현 후 테스트, self-review, Reviewer, QA까지 진행하고 결과를 보고해 주세요.
+다음 사항은 별도 승인 전까지 금지합니다.
+
+* 2~4단계 예산 기능 구현
+* `/work` 및 비범위 파일 변경
+* `jarvis.bat` 변경
+* 봇 재시작
+* push
+
+DONE 처리와 최종 반영은 결과 보고 후 별도로 결정하겠습니다.
+```
+
+질문 바로 앞의 보고는 task-0243을 TODO로 등록하고 main에 로컬 커밋 `6194016`으로 남겼다고 알렸고, 구현은 이 기록의 범위안(A~G, owned·deny 행, 예상 변경 파일, 테스트 항목, 완료 조건)대로 별도 승인 뒤 시작한다고 했다.
+
+## Start
+
+main 체크아웃에서 baseline에 worktree와 브랜치를 만들고, worktree에서 Console 모듈의 Start Preview(`preview_task_transition`, TODO → DOING, 실행 없음)를 확인한 뒤 `START TASK`로 Confirm(`confirm_task_transition`)했다. 서버는 띄우지 않았다. 그 뒤 summary에서 등록 단계 문장을 빼고 본문을 적었다.
 
 ## Owner 결정 (원문, task 등록 승인)
 
@@ -82,7 +118,7 @@ task 등록 승인해
 task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구현은 별도의 범위 승인 후에 진행합니다.
 ```
 
-## 범위안 (등록 시점, 구현 전 범위 승인 필요)
+## 범위안 (등록 시점, A4의 범위 승인으로 확정)
 
 ### A. 장부 모듈 (`orchestrator/worker/goal_budget.py`, 새 파일)
 
@@ -122,14 +158,112 @@ task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구�
 
 `_run_go`, `claude_worker.py`의 실행·호출·사용량 기록 함수, 사용량 기록 형식, task 모델, Console, `/work`, `master-plan`.
 
-## 범위 (등록 시점 예정, 범위 승인 때 확정)
+## 구현
+
+- `orchestrator/worker/goal_budget.py`(새 파일)
+  - `parse_amount`: `\$?[0-9]{1,3}(\.[0-9]{1,2})?`(ASCII)만 받아 float 없이 정수 센트로 바꾸고, 1~10000센트 밖은 `goal_budget_amount_out_of_range`, 형식 오류는 `goal_budget_amount_invalid`. `format_cents`, `warning_for`(센트 < task 수 × 250).
+  - `read_ledger`: fail-closed 읽기. 없음·빈 파일(첫 쓰기가 첫 바이트 전에 실패한 경우)은 `missing`, 범위안 A의 형식 위반은 `corrupt`(사유 `line_<n>:<항목>` 등), 파일이 아님·OS 오류·저장소 안 폴더·잘못된 goal id는 `unreadable`. 승인 기록의 `budget_cents`는 그 줄 시점 예산과 같아야 한다.
+  - `LedgerLock`/`take_lock`: 목표별 `<goal_id>.lock`을 `claude_worker.acquire_process_lock`으로 기다리지 않고 잡는다(잡혀 있으면 `goal_budget_busy`, 폴더를 만들 수 없으면 `goal_budget_ledger_write_failed`). `append`는 잠근 채로 다시 읽어 검사하고 한 줄을 `O_APPEND`로 쓰고 fsync한 뒤 다시 읽어 마지막 줄이 방금 쓴 줄인지 확인한다.
+  - `set_budget`: 없으면 `budget_set`, 있으면 더 큰 총액일 때만 `budget_raise`, 같거나 작으면 `goal_budget_not_increased`(지금 금액을 함께 돌려줌). 손상 장부는 `goal_budget_ledger_invalid`.
+  - `approval_record`, `approval_decision`(write/reuse/mismatch/multiple, 다섯 항목 비교), `approval_state`(none/legacy/consistent/recorded_only/partial/mismatch/ledger_invalid와 전체·생성됨·생성되지 않음·기록 밖 task·읽을 수 없는 기록, recorded_only면 예산·계획 hash·판정 버전 변화).
+- `adapters/discord/bot_minimal.py`
+  - `GOAL_BUDGET_DIR`(env `JARVIS_GOAL_BUDGET_DIR`, 없으면 `REPORT_DIR.parent / "goal-budgets"`).
+  - `_run_goal`: `/goal <goal-id> budget <USD>` 분기. 단어 수가 다르면 `usage:/goal <goal-id> budget <USD>`. 그 밖의 입력과 approve usage 문자열은 그대로다.
+  - `_run_goal_budget`: 금액을 먼저 검사하고, 계획 파일이 정상이거나 연결된 task가 있는 목표만 `set_budget`으로 넘긴다. 응답 `_format_goal_budget_reply`.
+  - `_run_goal_approve`: `goal_already_approved` 뒤 잠금 없이 장부를 읽어 없음·손상이면 쓰기 없이 거절(`_goal_budget_refusal`), 그 다음 장부 잠금을 잡고 `_approve_goal_plan`(기존 본문)을 돌린 뒤 잠금을 푼다. `_approve_goal_plan`은 잠금 안에서 연결 task와 장부를 다시 확인하고, 만들 task가 있을 때만 승인 기록을 판정한다(write면 기록, reuse면 새 줄 없음, mismatch·multiple이면 거절). 기록 실패면 task를 만들지 않고 거절한다. 결과에 `budget_cents`, `warning`, `warning_cents`, `approval_record`를 더했다. task 쓰기 본문, 지시 묶음, `approval_command`는 그대로다.
+  - approve 응답에 예산 줄과 경고 줄을 더했다. 예산 거절 사유는 `GOAL_BUDGET_REASON_LABELS`의 한국어 설명과 함께 보인다(`_format_goal_budget_error`, 첫 줄 `❌ error: \`사유\``는 그대로).
+  - `_run_goal_status`: 장부를 읽기만 해 `budget`(상태, 예산, 변경 횟수, 최근 5건 이력, 승인 기록 상태)을 더하고, `_goal_budget_next`로 다음 명령을 고친다(예산 없음이면 budget 명령, 장부 손상이면 없음, 일부 생성·불일치·조건 바뀐 기록이면 없음과 Owner 판단). 응답 `_goal_budget_lines`는 사용량 줄 앞에 붙는다. 기존 사용량 줄은 바꾸지 않았고 "팀장 계획 비용은 예산에서 제외"는 예산 줄에 적었다.
+  - 도움말에 budget 줄을 더하고 approve 줄에 "예산이 있어야 함"을 더했다. self-check suite에 `goal_budget_command` 검사 하나(도움말, 없는 목표는 장부 전에 거절, 금액 형식·범위, usage, `$5.00`과 `5`)를 더했다. 운영 장부는 쓰지 않는다.
+- `orchestrator/worker/run_smoke_tests.py`
+  - bot 흐름의 `bot.GOAL_BUDGET_DIR`를 clone 옆 폴더로 돌린다. `main`은 운영 장부 폴더(기본 경로, `REPORT_DIR` 기준 경로, env 경로)의 상태를 실행 전후로 비교한다.
+  - 기존 approve 흐름: 예산 없는 approve 거절과 쓰기 없음, status의 budget 명령 안내, `$10.00` 지정, 승인 기록 한 줄과 다섯 항목, 두 번째 approve 뒤 장부 줄 수 그대로, 만들 task가 없는 계획에는 예산을 정하고 승인 기록이 없음을 더했다. approve 정적 검사 이름을 "takes no Worker lock"으로 바꿨다(검사 내용은 그대로).
+  - 새 `goal_budget_flow`: 아래 Implementer 검증의 항목.
+- SOP §10.1: 목표 계획 승인 문단의 "잠금" 문장을 "Worker 잠금"과 예산 장부 잠금으로, 목표 진행 상황 문단의 읽는 범위와 보이는 내용에 예산 장부와 승인 기록 상태를 더하고, 목표 사용량 문단 다음에 "목표 예산(task-0243, 1단계)" 문단을 더했다.
+- Manager 해석
+  - 빈 장부 파일은 `missing`으로 본다. 정상 쓰기는 항상 줄 하나를 통째로 붙이므로 0바이트 파일은 첫 쓰기가 첫 바이트 전에 실패한 경우뿐이고, 어느 쪽이든 예산이 없다(승인 거절). `corrupt`로 보면 그 목표는 복구 작업 없이는 예산을 정할 수 없게 된다.
+  - status의 recorded_only 판정에서 "같은 조건"은 예산, 계획 hash, 판정 버전으로만 본다. 만들 하위 작업과 경고는 approve의 초안 검사까지 해야 알 수 있어 status에서는 판정하지 않고, 실제 재승인은 다섯 항목 모두로 판정한다.
+  - 범위안 C는 "장부 잠금(approve 끝까지 유지) → 장부 검사" 순서였지만, 코드는 잠금 없이 장부를 먼저 읽어 없음·손상이면 거절하고, 그 다음 잠금을 잡아 잠근 채로 연결 task와 장부를 다시 확인한다. 예산이 없는 목표의 거절이 예산 폴더와 잠금 파일도 만들지 않게 하려는 것이다(범위안 C의 "거절하면 아무것도 쓰지 않는다"와 smoke "a goal without a budget is not approved and nothing is written"). 잠금은 다시 확인한 때부터 마지막 task까지 유지한다.
+  - 범위안 F는 "팀장 비용 뒤 \"(예산 제외)\""였지만, 기존 사용량 줄(task-0242)과 그 self-check 정확 문자열 검사를 바꾸지 않으려고 사용량 줄은 그대로 두고 "팀장 계획 비용은 예산에서 제외"를 예산 줄에 적었다. 장부 상태와 관계없이 예산 줄(정상, 없음, 예산 기능 전 승인, 장부 손상)마다 이 문구를 붙인다(self-review 2).
+  - `goal_budget.py`는 기존 `claude_worker`의 프로세스 잠금 함수와 저장소 밖 검사를 그대로 쓴다. 2단계에서 `claude_worker`가 이 모듈을 쓰게 되면 import 방향은 그때 정한다.
+
+## Implementer 검증 (작업 트리, candidate 전)
+
+- SOP validator PASS(negative_failures=0), Discord `--self-check-suite` rc=0(`goal_budget_command` ok, total 112), `check_no_secrets.py` PASS, `git diff --check` 통과, preflight `--require-quotes` PASS.
+- Worker smoke `total=923 failed=0`(baseline 874에서 이 task의 검사 49개 더함). `JARVIS_REPORT_DIR`, `JARVIS_USAGE_LOG`, `JARVIS_GOAL_BUDGET_DIR`, `JARVIS_GOAL_PLAN_DIR`를 임시 경로로 돌려 실행했고, 실제 reports 폴더 140개, 사용량 기록 24줄, 계획 파일 10개, 운영 예산 장부 폴더 없음이 실행 전후 같았으며 임시 폴더는 지웠다.
+- 첫 두 번의 smoke에서 실패가 있었고 둘 다 테스트를 고쳤다(코드 변경 없음).
+  - 기존 검사 "goal status: before approval the next command is the approval"이 예산이 없는 상태에서 돌아 다음 명령이 budget 명령으로 바뀌었다. 예산 없는 approve 거절 검사와 `$10.00` 지정을 그 status 검사 앞으로 옮겨, 기존 검사는 내용 그대로 예산이 있는 상태에서 돈다.
+  - 새 검사 "an approval record that cannot be confirmed ..."가 연결 task를 다음 approve(재사용) 뒤에 읽었다. 거절 직후에 읽도록 고쳤다.
+- 새 검사 49개: 금액 파싱(통과 7종, 거절 15종, 숫자가 아닌 값), 센트 표시, 장부 없음, 지정·증액·같은 총액 두 번·낮은 금액, 손상 14종, 손상 장부의 증액 거절과 불변, 빈 파일, 파일이 아닌 경로, 저장소 안 폴더, 잘못된 goal id, 만들 수 없는 폴더, 잠금 경합, fsync 실패, 다섯 항목 재사용 판정(항목마다), 경고 기준, Owner 전용, 없는 목표, usage, 도움말, Owner 지정 테스트 다섯(증액 뒤 재사용 거절, 같은 조건 재사용, 경고만 다름, 일부 생성 status, 일부 생성 재승인의 중복 없음), 기록 밖 task·읽을 수 없는 기록, 승인 기록 둘, 확인 못 한 기록의 거절과 다음 재사용, 쓰기 불가 장부, 잠금 중 approve·budget, 손상 장부의 approve·budget·status, 예산 기능 전 승인 목표, status 예산 줄과 쓰기 없음, `/work` 불변, `_run_go`·`claude_worker.py` 정적 검사, 운영 예산 장부 폴더 불변. 기존 approve 흐름에 예산 관련 검사 5개를 더했다.
+- Console self-test·smoke, intake·Radar·Studyroom·Research Council smoke는 QA에서 fresh worktree로 돌린다.
+
+## Manager 요약
+
+각 행의 "출처" 칸이 인용한 원문 블록의 제목이다. 인용은 그 블록의 문장을 그대로 옮겼고, 해석은 오른쪽 칸에만 적는다.
+
+| # | 출처 | 원문 인용 | Manager 해석과 충족 |
+| --- | --- | --- | --- |
+| A1 | Owner 결정 (원문, 구현 범위 승인) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A2 | Owner 결정 (원문, 구현 범위 승인) | "task-0243 구현을 이 범위로 시작할까요?" | A4 답의 질문. 범위는 이 기록의 범위안 A~G, owned·deny 행, 예상 변경 파일, 테스트 항목 |
+| A3 | Owner 결정 (원문, 구현 범위 승인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A4 | Owner 결정 (원문, 구현 범위 승인) | "범위 승인, 진행해." | 구현 승인. 조건은 A5~A12 |
+| A5 | Owner 결정 (원문, 구현 범위 승인) | "task-0243에 등록된 A~G 설계와 승인된 변경 파일 및 테스트 범위 안에서만 구현해 주세요." | 변경 파일은 owned 행의 다섯(새 `goal_budget.py`, `bot_minimal.py`, `run_smoke_tests.py`, SOP §10.1, 이 기록)뿐이다. Discord self-check suite는 `bot_minimal.py` 안에 있다(예상 변경 파일 절의 단서). A~G와 다른 해석은 구현 절 Manager 해석 다섯 줄이다(빈 파일, recorded_only 판정, 잠금 전 첫 읽기, "(예산 제외)" 위치, 모듈 import) |
+| A6 | Owner 결정 (원문, 구현 범위 승인) | "기존에 확정한 정책과 예외 처리 규칙을 그대로 지켜 주세요." | A15~A53의 1단계 해당 조건을 지켰다(각 행). 2단계 이후 조건(A21~A23, A25, A28의 실행 쪽)은 이 단계에 구현하지 않았다 |
+| A7 | Owner 결정 (원문, 구현 범위 승인) | "구현 후 테스트, self-review, Reviewer, QA까지 진행하고 결과를 보고해 주세요." | 아래 Implementer 검증, Self-review, Reviewer, QA 절의 순서로 진행한다 |
+| A8 | Owner 결정 (원문, 구현 범위 승인) | "다음 사항은 별도 승인 전까지 금지합니다." | A9~A11과 원문의 "봇 재시작", "push" 줄. 모두 하지 않았다 |
+| A9 | Owner 결정 (원문, 구현 범위 승인) | "2~4단계 예산 기능 구현" | reserve/settle, 호출 사이 차단, 실행 전 차단, status 운영 검증은 없다. `_run_go`와 `claude_worker.py`는 바뀌지 않았고 smoke 정적 검사가 둘에 `goal_budget`이 없음을 확인한다 |
+| A10 | Owner 결정 (원문, 구현 범위 승인) | "`/work` 및 비범위 파일 변경" | `/work` 코드는 바뀌지 않았다. smoke "goal budget: /work makes its task as before and writes no ledger". deny 행 파일은 바뀌지 않았다 |
+| A11 | Owner 결정 (원문, 구현 범위 승인) | "`jarvis.bat` 변경" | `jarvis.bat`는 건드리지 않았다(main에서 untracked 그대로) |
+| A12 | Owner 결정 (원문, 구현 범위 승인) | "DONE 처리와 최종 반영은 결과 보고 후 별도로 결정하겠습니다." | QA 뒤 결과만 보고하고 DONE, main 반영은 하지 않는다 |
+| A13 | Owner 결정 (원문, task 등록 승인) | "이 등록안으로 task를 등록할지 승인해 주세요." | A14 답의 질문 |
+| A14 | Owner 결정 (원문, task 등록 승인) | "task 등록 승인해" | TODO 등록만 했다(main 커밋 `6194016`) |
+| A15 | Owner 결정 (원문, 목표 예산 정책) | "목표 예산은 필수입니다." | approve는 장부가 없으면 `goal_budget_required`. smoke "goal budget: a goal without a budget is not approved and nothing is written" |
+| A16 | Owner 결정 (원문, 목표 예산 정책) | "예산이 없으면 `/goal <id> approve`를 거절합니다." | A15와 같다. 거절은 잠금과 쓰기 전이다 |
+| A17 | Owner 결정 (원문, 목표 예산 정책) | "`/work`는 이번 범위에서 제외하고 별도로 취급합니다." | A10과 같다 |
+| A18 | Owner 결정 (원문, 목표 예산 정책) | "Lead의 목표 계획 생성 비용은 목표 예산에서 제외합니다." | 장부에는 팀장 비용 줄이 없다. status 예산 줄에 "팀장 계획 비용은 예산에서 제외"라고 적는다 |
+| A19 | Owner 결정 (원문, 목표 예산 정책) | "단, `/goal status` 등에서 별도로 확인할 수 있도록 합니다." | 팀장 비용은 기존 사용량 줄(task-0242)에 그대로 보인다. 사용량 줄은 바꾸지 않았다 |
+| A20 | Owner 결정 (원문, 목표 예산 정책) | "예산 장부 기록에 실패하면 목표 승인도 차단합니다." | 승인 기록을 쓰지 못하거나 확인하지 못하면 `goal_budget_ledger_write_failed`, task 0개. smoke "a ledger that cannot be written refuses the approval and makes no task", "an approval record that cannot be confirmed refuses the approval with no task" |
+| A21 | Owner 결정 (원문, 목표 예산 정책) | "timeout 또는 비용 미확정 호출은 해당 호출의 예약액을 사용액으로 확정합니다." | 2단계(reserve/settle)의 규칙. 이 단계에는 호출 줄이 없어 status는 "장부 기준 사용 $0.00 · 호출별 예산 통제는 아직 적용 전"으로 보인다 |
+| A22 | Owner 결정 (원문, 목표 예산 정책) | "예산 증액 후 자동 재개하지 않습니다." | budget 명령은 장부 한 줄만 쓰고 아무것도 실행하지 않는다(응답 문구에도 적음) |
+| A23 | Owner 결정 (원문, 목표 예산 정책) | "Owner가 직접 `/go <task> resume`을 실행합니다." | 2·3단계의 차단 뒤 재개 규칙. 이 단계에는 차단이 없어 바뀐 것이 없다 |
+| A24 | Owner 결정 (원문, 목표 예산 정책) | "예산 입력은 USD 센트 단위로 제한하고 정수 센트로 저장합니다." | `parse_amount`(소수 둘째 자리까지, float 없음)와 장부의 정수 `amount_cents`. smoke "goal budget: amounts become integer cents, $5 and 5 alike", "every other amount is refused" |
+| A25 | Owner 결정 (원문, 목표 예산 정책) | "호출별 예약액은 Worker $0.60, Reviewer $0.35입니다." | 2단계에서 쓴다. 이 단계에는 상수도 두지 않았다 |
+| A26 | Owner 결정 (원문, 목표 예산 정책) | "예산 낮추기는 허용하지 않습니다." | 같거나 작은 총액은 `goal_budget_not_increased`, 읽기에서도 줄어든 증액 줄은 손상. smoke "set once, raised only to a larger total" |
+| A27 | Owner 결정 (원문, 목표 예산 정책) | "예산 증액은 Owner의 명시적 승인만 허용합니다." | 증액은 Owner 전용 `/goal` 명령(`PRIVILEGED_COMMANDS`)으로만 한다. smoke "only the Owner may set a budget" |
+| A28 | Owner 결정 (원문, 목표 예산 정책) | "예산 초과를 우회하는 실행 명령은 제공하지 않습니다." | 우회 명령은 없다. 실행 쪽 차단은 2·3단계다 |
+| A29 | Owner 결정 (원문, 목표 예산 정책) | "D-1 단계 순서: 변경합니다." | A30~A33의 순서. 이 task는 1단계다 |
+| A30 | Owner 결정 (원문, 목표 예산 정책) | "1단계: 예산 장부와 지정·증액·승인 검증" | 이 task의 범위 전부 |
+| A31 | Owner 결정 (원문, 목표 예산 정책) | "2단계: 호출별 reserve/settle 및 호출 사이 차단" | 하지 않았다(A9) |
+| A32 | Owner 결정 (원문, 목표 예산 정책) | "3단계: 실행 전 예산 차단" | 하지 않았다(A9) |
+| A33 | Owner 결정 (원문, 목표 예산 정책) | "4단계: status 및 운영 검증" | 하지 않았다. 이 단계의 status 표시는 범위안 E·F뿐이다 |
+| A34 | Owner 결정 (원문, 목표 예산 정책) | "D-2 금액 범위:" | A35~A37 |
+| A35 | Owner 결정 (원문, 목표 예산 정책) | "최소 $0.01" | `BUDGET_MIN_CENTS = 1`. `0`, `0.00`은 `goal_budget_amount_out_of_range` |
+| A36 | Owner 결정 (원문, 목표 예산 정책) | "최대 $100.00" | `BUDGET_MAX_CENTS = 10000`. `100.01`, `999.99`는 범위 밖 |
+| A37 | Owner 결정 (원문, 목표 예산 정책) | "auto 하위 작업 수 × $2.50보다 예산이 작으면 승인 거절이 아니라 경고만 표시합니다." | "auto 하위 작업 수"는 실제로 만들 하위 작업 수(auto이고 등록된 작업 종류이며 초안 검사를 통과한 것)로 센다. 경고는 응답 줄과 승인 기록의 `warning`뿐이고 승인은 한다. smoke "the record is reused and the tasks are made"(경고와 함께 승인) |
+| A38 | Owner 결정 (원문, 목표 예산 정책) | "D-3 approval_recorded: 기록합니다." | 첫 task를 쓰기 전에 `approval_recorded`를 남긴다. 만들 task가 없으면 남기지 않는다. smoke "the approval is recorded once in the ledger, with the five reuse fields", "an approval with nothing to create records no approval" |
+| A39 | Owner 결정 (원문, 목표 예산 정책) | "기록 실패 시 task를 하나도 생성하지 않고 승인을 거절합니다." | A20과 같다 |
+| A40 | Owner 결정 (원문, 목표 예산 정책) | "D-4 기존 승인 목표: 이미 승인된 목표에도 최초 예산 지정을 허용합니다." | 연결된 task가 있는 목표는 계획 파일 없이도 budget을 받는다. smoke "a goal approved before task-0243 shows no record and takes a first budget" |
+| A41 | Owner 결정 (원문, 목표 예산 정책) | "D-5 손상 장부 복구: 1단계에서는 복구 명령을 제공하지 않습니다." | 복구 명령은 없다. 손상 장부는 approve·budget 모두 `goal_budget_ledger_invalid`이고 파일은 그대로다. smoke "a corrupt ledger refuses approve and budget, is shown as such and is left as it is" |
+| A42 | Owner 결정 (원문, 목표 예산 정책) | "Owner 판단에 따라 별도 작업으로 처리합니다." | 응답과 status에 "자동으로 고치지 않습니다 · Owner 판단 필요"를 보인다 |
+| A43 | Owner 결정 (원문, 목표 예산 정책) | "D-6 Discord 작성자 ID: 장부에 저장하지 않습니다." | 장부 줄의 키는 `v`, `seq`, `at`, `goal_id`, `event`, `command`와 이벤트별 값뿐이다(키가 하나라도 더 있으면 손상) |
+| A44 | Owner 결정 (원문, 목표 예산 정책) | "기존 Owner 권한 검사를 그대로 사용합니다." | `_authorize_command`와 `PRIVILEGED_COMMANDS`는 바꾸지 않았다 |
+| A45 | Owner 결정 (원문, 목표 예산 정책) | "D-7 `$` 접두사: 허용합니다." | 금액 앞의 `$` 하나를 받는다(`$$5`는 거절) |
+| A46 | Owner 결정 (원문, 목표 예산 정책) | "`5`와 `$5.00`은 동일한 금액으로 처리합니다." | 둘 다 500센트. smoke와 self-check `goal_budget_command` |
+| A47 | Owner 결정 (원문, 목표 예산 정책) | "따라서 기존 `approval_recorded`를 재사용하려면 위 5개 항목이 모두 동일해야 합니다." | `APPROVAL_MATCH_FIELDS` 다섯(계획 hash, 판정 버전, 순서 포함 만들 하위 작업, 지금 예산, 경고). smoke "an approval record is reused only when all five fields are the same", "a warning that differs alone refuses the reuse and writes nothing" |
+| A48 | Owner 결정 (원문, 목표 예산 정책) | "이 경우 기존 승인 기록을 그대로 재사용하면 안 됩니다." | $5.00 기록 → task 0개 → $10.00 증액 → approve는 재사용하지 않는다. smoke "after a raise the old record is not reused" |
+| A49 | Owner 결정 (원문, 목표 예산 정책) | "예산이 달라졌으므로 `goal_approval_record_mismatch`로 거절하고 Owner 판단을 기다려야 합니다." | 그 거절은 장부 줄 수와 task 0개를 그대로 두고, status는 "승인 기록 뒤 바뀜: 예산"과 다음 명령 없음을 보인다 |
+| A50 | Owner 결정 (원문, 목표 예산 정책) | "일부 task만 생성된 경우 자동으로 재생성하거나 장부를 수정하지 마세요." | 재승인은 `goal_already_approved`로 task 수·장부 줄 수·task 파일 내용이 그대로다. smoke "a new approval of a partial goal is refused and makes no duplicate task" |
+| A51 | Owner 결정 (원문, 목표 예산 정책) | "기존에 확정한 대로 Owner가 판단하도록 유지해 주세요." | status가 전체 하위 작업, 생성됨, 생성되지 않음과 "일부 생성 · Owner 판단 필요"를 따로 보이고 다음 명령을 보이지 않는다. smoke "status tells the whole record, the made task, the missing ones and that the Owner decides" |
+| A52 | Owner 결정 (원문, 목표 예산 정책) | "task 등록 승인과 실제 구현 승인은 별개입니다." | 구현은 A4의 범위 승인 뒤에 시작했다 |
+| A53 | Owner 결정 (원문, 목표 예산 정책) | "이후에도 구현은 별도의 범위 승인 후에 진행합니다." | 2~4단계는 각각 별도 범위 승인을 받는다 |
+
+## 범위 (A4의 범위 승인으로 확정)
 
 | 구분 | 경로 |
 | --- | --- |
 | owned | `orchestrator/worker/goal_budget.py`(새 파일), `adapters/discord/bot_minimal.py`(/goal budget 분기, approve 검증과 승인 기록, status 예산·승인 상태 줄, 응답 문구), `orchestrator/worker/run_smoke_tests.py`(새 검사, 기존 approve 테스트의 예산 설정, approve 정적 검사 문구), `docs/jarvis-multi-agent-sop-v0.1.md`(§10.1 목표 예산 1단계 문단), 이 task 기록 |
 | deny | 실행 전·실행 중 예산 차단, `_run_go`, `claude_worker.py`의 실행·호출·사용량 기록 함수, 사용량 기록 형식, task 모델, Console, `/work`, master-plan, `docs/master-plan-history.md`, 다른 task 기록, 실제 사용량 기록·reports·계획 파일, `jarvis.bat`, `.env`, push, 봇 재시작 |
 
-## 예상 변경 파일 (범위 승인 때 확정)
+## 예상 변경 파일 (A4의 범위 승인으로 확정)
 
 | 파일 | 변경 |
 | --- | --- |
@@ -139,7 +273,7 @@ task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구�
 | `docs/jarvis-multi-agent-sop-v0.1.md` §10.1 | 목표 예산 1단계 문단 |
 | 이 task 기록 | 진행 기록 |
 
-Discord `--self-check-suite`에 목표 응답 문구 검사가 있으면 그것도 바뀐다(범위 승인 뒤 조사에서 확정).
+Discord `--self-check-suite`에 목표 응답 문구 검사가 있으면 그것도 바뀐다(범위 승인 뒤 조사에서 확정). 확정(A5): self-check suite는 `bot_minimal.py` 안에 있고, 기존 목표 응답 검사(`goal_status_command`, `goal_usage_lines`)는 바뀌지 않았으며 `goal_budget_command` 검사 하나만 더했다.
 
 ## 테스트 항목 (등록 시점)
 
@@ -169,4 +303,15 @@ Discord `--self-check-suite`에 목표 응답 문구 검사가 있으면 그것�
 
 ## 다음 단계
 
-Owner가 구현 범위를 승인하면 baseline을 정하고 저장소 밖 worktree에서 Start한다. 그 전에는 Start, 코드 변경, 브랜치·worktree 생성을 하지 않는다.
+등록 시점에는 "Owner가 구현 범위를 승인하면 baseline을 정하고 저장소 밖 worktree에서 Start한다"였고, A4의 범위 승인 뒤 위 기준선과 Start 절대로 했다. 지금 단계: self-review 반영 → candidate commit → Reviewer → QA → Owner에게 결과 보고. DONE 처리와 main 반영은 A12대로 보고 뒤 Owner가 따로 정한다.
+
+## Self-review
+
+Owner가 worktree에서 `/jarvis-self-review task-0243-goal-budget-ledger-and-approve-check 619401601518ebbd0c9f8f6d03840843266f9877`를 실행했다. 사전 조건 3개는 통과했고(preflight exit 0, 작업 트리와 index 같음, Self-review 절 없음) 지적은 major 2건, minor 2건이었다. 모두 candidate 전에 처리했다.
+
+1. (major) 기록의 "다음 단계" 절이 아직 범위 승인을 기다린다고 적었고, 범위안·범위·예상 변경 파일 제목과 self-check 단서가 "범위 승인 때 확정"으로 열려 있었다. 고침: 세 제목을 "A4의 범위 승인으로 확정"으로 바꾸고, self-check 단서 뒤에 확정 내용(기존 목표 응답 검사는 그대로, `goal_budget_command` 하나만 더함)을 적고, "다음 단계"를 지금 단계(self-review 반영 → candidate → Reviewer → QA → 보고)로 고쳤다. 등록 시점 문장은 인용으로 남겼다.
+2. (major) A5가 A~G와 다른 해석을 "세 줄"이라 했지만, 범위안 C의 순서(잠금 → 장부 검사)와 다르게 잠금 없이 먼저 읽는 것, 범위안 F의 "(예산 제외)"를 사용량 줄이 아닌 예산 줄에 둔 것이 Manager 해석에 없었다. 또 장부 손상과 예산 기능 전 승인 상태의 예산 줄에는 그 문구가 없었다. 고침: 두 항목을 이유와 함께 구현 절 Manager 해석에 더하고 A5를 "다섯 줄"로 고쳤다. 코드는 예산 줄의 모든 상태(정상, 없음, 예산 기능 전 승인, 장부 손상)에 "팀장 계획 비용은 예산에서 제외"를 붙이도록 고치고, smoke 두 검사(손상 장부, 예산 기능 전 승인)에 그 문구 확인을 더했다.
+3. (minor) `_run_goal_approve` docstring이 장부 검사부터 잠금을 쥔다고 읽혔다. 고침: 잠금 없는 첫 읽기가 쓰기 없이 거절하고, 그 뒤 잠금을 잡아 다시 확인하며 마지막 task까지 쥔다고 고쳤다.
+4. (minor) SOP 목표 예산 문단이 형식에서 벗어나면 모두 손상이라 했지만 코드는 빈 파일을 예산 없음으로 본다. 고침: SOP 문단에 빈 파일은 예산 없음으로 보고 처음 예산을 받는다는 구절을 더했다.
+
+고친 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0, `git diff --check` 통과, Worker smoke `total=923 failed=0`(같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로, 임시 폴더는 지움), preflight `--require-quotes` PASS였다.

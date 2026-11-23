@@ -79,6 +79,7 @@ if str(WORKER_DIR) not in sys.path:
 import claude_worker  # noqa: E402
 import claude_lead  # noqa: E402
 import goal_plan  # noqa: E402  (task-0229: approve reads a plan file back through its parser)
+import goal_budget  # noqa: E402  (task-0243: the goal budget ledger, outside the repository)
 import policy_gate  # noqa: E402
 import threading  # noqa: E402
 
@@ -816,7 +817,8 @@ def _run_help(command_text: str) -> dict[str, Any]:
             "/work <요청> - Studyroom 콘텐츠 또는 Daily AI Radar 작업 준비. 작업 종류가 없는 요청은 팀장이 읽기 전용으로 계획 (Owner)",
             "자비스, <요청> (또는 봇 멘션 뒤 요청) - `/work <요청>`과 같음 (Owner)",
             "/goal <목표> - 팀장이 목표를 하위 작업으로 나누고 작업마다 정책 판정(auto/needs_owner/forbidden)을 보임. 계획만, task 생성·실행 없음 (Owner)",
-            "/goal <goal-id> approve - 목표 계획 승인: auto 판정이고 등록된 작업 종류인 하위 작업만 TODO task로 만듦. 실행은 task마다 /go (Owner)",
+            "/goal <goal-id> budget <USD> - 목표 예산 처음 지정 또는 증액(총액, $0.01~$100.00, 낮추기 없음). 예산 장부에만 기록, 실행 없음 (Owner)",
+            "/goal <goal-id> approve - 목표 계획 승인: 예산이 있어야 함. auto 판정이고 등록된 작업 종류인 하위 작업만 TODO task로 만듦. 실행은 task마다 /go (Owner)",
             "/goal <goal-id> status - 목표 진행 상황: 하위 작업마다 판정, 연결된 task와 그 상태, 목표 사용량(API 환산 추정), 다음 명령 하나. 읽기만 함, task 생성·상태 변경·실행 없음 (Owner)",
             "/go <task-id> - 작업 승인 및 Claude Worker 실행 (Owner)",
             "/go <task-id> resume - 실패한 시도의 변경을 현재 main 위에서 이어서 검증 (Owner)",
@@ -1932,6 +1934,8 @@ def _lead_job_result(request: str, summary: str, lead: Any) -> dict[str, Any]:
 GOAL_MAX_CHARS = 1500
 # task-0225: where a goal plan's review file goes, outside the repository like the run reports.
 GOAL_PLAN_DIR = Path(os.environ.get("JARVIS_GOAL_PLAN_DIR") or claude_worker.REPORT_DIR.parent / "goal-plans")
+# task-0243: one append-only budget ledger per goal, outside the repository like the plan files.
+GOAL_BUDGET_DIR = Path(os.environ.get("JARVIS_GOAL_BUDGET_DIR") or claude_worker.REPORT_DIR.parent / "goal-budgets")
 # task-0226: Korean wording for a failed goal plan's reason code. The code itself is still shown.
 GOAL_FAILURE_LABELS = {
     "lead_busy": "팀장이 다른 계획을 세우는 중입니다. 끝난 뒤 다시 보내 주세요",
@@ -2002,6 +2006,11 @@ def _run_goal(command_text: str) -> dict[str, Any]:
         # task-0241 status. The usage reason stays the task-0229 code.
         if words[1:] == ["status"]:
             return _run_goal_status(words[0])
+        if words[1:2] == ["budget"]:
+            # task-0243: the Owner's budget for this goal, a total in USD (set once, then only raised).
+            if len(words) != 3:
+                return _error_payload("usage:/goal <goal-id> budget <USD>")
+            return _run_goal_budget(words[0], words[2])
         if words[1:] != ["approve"]:
             return _error_payload("usage:/goal <goal-id> approve")
         return _run_goal_approve(words[0])
@@ -2246,6 +2255,75 @@ def _goal_task_draft(goal: str, goal_id: str, digest: str, sub: Any, title: str)
     }
 
 
+def _run_goal_budget(goal_id: str, amount_text: str) -> dict[str, Any]:
+    """task-0243: `/goal <goal-id> budget <USD>`, the Owner's budget for one goal: set when the goal has
+    none, raised when the new total is larger, never lowered. The amount is a total in USD with at most
+    two decimals ($0.01..$100.00), kept as integer cents in the goal's ledger outside the repository.
+    Runs nothing, creates no task and changes no status."""
+
+    command = f"/goal {goal_id} budget {amount_text}"
+    cents, amount_reason = goal_budget.parse_amount(amount_text)
+    if cents is None:
+        return dict(_error_payload(amount_reason), goal_id=goal_id)
+    _record, plan, plan_reason = _load_goal_plan(goal_id)
+    if plan is None and not _goal_task_ids(goal_id):
+        # Only a goal with a plan to approve, or one already approved, takes a budget.
+        return dict(_error_payload(plan_reason), goal_id=goal_id)
+    outcome = goal_budget.set_budget(GOAL_BUDGET_DIR, goal_id, REPO_ROOT, cents, command)
+    if not outcome.get("ok"):
+        return dict(_error_payload(str(outcome.get("reason") or "goal_budget_ledger_write_failed")), goal_id=goal_id,
+                    **{key: outcome[key] for key in ("current_cents", "ledger_reason") if key in outcome})
+    return {
+        "result_type": "goal_budget",
+        "goal_id": goal_id,
+        "command": command,
+        "event": outcome["event"],
+        "previous_cents": outcome["previous_cents"],
+        "amount_cents": outcome["amount_cents"],
+        "seq": outcome["seq"],
+    }
+
+
+def _format_goal_budget_reply(result: dict[str, Any]) -> str:
+    """task-0243: what `/goal <goal-id> budget <USD>` recorded."""
+
+    amount = goal_budget.format_cents(int(result.get("amount_cents") or 0))
+    if result.get("event") == "budget_raise":
+        what = f"증액 {goal_budget.format_cents(int(result.get('previous_cents') or 0))} → {amount}"
+    else:
+        what = f"지정 {amount}"
+    return "\n".join([
+        f"💰 목표 예산 `{result.get('goal_id')}` {what} (예산 장부 {result.get('seq')}번째 줄)",
+        "- 금액은 API 환산 추정 기준의 총액입니다. 낮출 수 없고 더 큰 총액으로만 올릴 수 있습니다.",
+        "- 호출별 예산 통제는 아직 적용 전입니다. 실행, task 생성, 상태 변경은 하지 않았습니다.",
+    ])
+
+
+# task-0243: Korean wording for the goal budget refusals. The code itself is still shown.
+GOAL_BUDGET_REASON_LABELS = {
+    "goal_budget_required": "예산이 없어 승인하지 않았습니다. 먼저 `/goal {goal_id} budget <USD>`로 정하세요",
+    "goal_budget_ledger_invalid": "예산 장부를 읽을 수 없어(없음이 아닌 손상·읽기 불가) 처리하지 않았습니다. 자동으로 고치지 않습니다 · Owner 판단 필요",
+    "goal_budget_ledger_write_failed": "예산 장부에 기록하지 못해 처리하지 않았습니다(승인이면 task를 하나도 만들지 않았습니다)",
+    "goal_budget_busy": "이 목표의 예산 장부를 다른 명령이 쓰는 중입니다. 끝난 뒤 다시 보내 주세요",
+    "goal_budget_amount_invalid": "금액은 USD로 소수 둘째 자리까지 적습니다(예: `5`, `$5.00`, `12.5`)",
+    "goal_budget_amount_out_of_range": "금액은 $0.01 이상 $100.00 이하입니다",
+    "goal_budget_not_increased": "예산은 낮추거나 같은 금액으로 다시 정할 수 없습니다. 지금보다 큰 총액만 받습니다",
+    "goal_approval_record_mismatch": "예산 장부의 승인 기록과 지금 승인 조건(계획 hash·판정 버전·만들 하위 작업·예산·경고)이 달라 승인하지 않았습니다 · Owner 판단 필요",
+    "goal_approval_record_multiple": "예산 장부에 승인 기록이 둘 이상 있어 승인하지 않았습니다 · Owner 판단 필요",
+}
+
+
+def _format_goal_budget_error(result: dict[str, Any]) -> str:
+    reason = str(result.get("reason") or "")
+    lines = [f"❌ error: `{reason}`",
+             "- " + GOAL_BUDGET_REASON_LABELS[reason].replace("{goal_id}", str(result.get("goal_id") or "<goal-id>"))]
+    if result.get("current_cents") is not None:
+        lines.append(f"- 지금 예산: {goal_budget.format_cents(int(result['current_cents']))}")
+    if result.get("ledger_reason"):
+        lines.append(f"- 장부 상태: `{_discord_safe(str(result['ledger_reason']))}`")
+    return "\n".join(lines)
+
+
 def _run_goal_approve(goal_id: str) -> dict[str, Any]:
     """task-0229: `/goal <goal-id> approve`, the Owner's approval of one goal plan.
 
@@ -2256,6 +2334,12 @@ def _run_goal_approve(goal_id: str) -> dict[str, Any]:
     also reads it, and writes nothing). Every other sub-task is listed and left out. Nothing runs:
     each task still starts with /go and reaches main only through accept. A goal that already has
     a task is refused.
+
+    task-0243: a goal without a budget is refused, and so is one whose ledger cannot be read or
+    written. A first ledger read without the lock refuses a missing or unreadable budget without
+    writing anything; then the approval takes the goal's ledger lock (never a Worker lock), checks
+    the linked tasks and the ledger again under it and holds it to the last task, recording what it
+    approves in the ledger before the first task is written.
     """
 
     command = f"/goal {goal_id} approve"
@@ -2264,6 +2348,39 @@ def _run_goal_approve(goal_id: str) -> dict[str, Any]:
         return _error_payload(reason)
     if _goal_task_ids(goal_id):
         return _error_payload("goal_already_approved")
+    # Read first without the lock, so a goal without a budget is refused without writing anything.
+    refusal = _goal_budget_refusal(goal_budget.read_ledger(GOAL_BUDGET_DIR, goal_id, REPO_ROOT), goal_id)
+    if refusal:
+        return refusal
+    lock, lock_reason = goal_budget.take_lock(GOAL_BUDGET_DIR, goal_id, REPO_ROOT)
+    if lock is None:
+        return dict(_error_payload(lock_reason), goal_id=goal_id)
+    try:
+        return _approve_goal_plan(goal_id, command, record, plan, lock)
+    finally:
+        lock.release()
+
+
+def _goal_budget_refusal(ledger: Any, goal_id: str) -> dict[str, Any] | None:
+    """task-0243: the refusal of an approval for a goal whose ledger gives no budget, or None."""
+
+    if ledger.state == "ok":
+        return None
+    if ledger.state == "missing":
+        return dict(_error_payload("goal_budget_required"), goal_id=goal_id)
+    return dict(_error_payload("goal_budget_ledger_invalid"), goal_id=goal_id,
+                ledger_reason=f"{ledger.state}:{ledger.reason}")
+
+
+def _approve_goal_plan(goal_id: str, command: str, record: dict[str, Any], plan: Any, lock: Any) -> dict[str, Any]:
+    """task-0229 approval body, run under the goal's ledger lock (task-0243)."""
+
+    if _goal_task_ids(goal_id):
+        return _error_payload("goal_already_approved")
+    ledger = lock.read()
+    refusal = _goal_budget_refusal(ledger, goal_id)
+    if refusal:
+        return refusal
     goal = str(record["goal"])
     digest = goal_plan.plan_digest(plan)
     verdict = policy_gate.judge_plan(plan, goal)
@@ -2302,10 +2419,27 @@ def _run_goal_approve(goal_id: str) -> dict[str, Any]:
         "reason": "",
         "created": [],
         "skipped": skipped,
+        "budget_cents": ledger.budget_cents,
     }
     if not eligible:
+        # Nothing is approved, so nothing is recorded.
         result["reason"] = "goal_no_task_to_create"
         return result
+    # task-0243: the record of this approval goes to the ledger before the first task. A record left by
+    # an earlier approval that wrote no task is reused only when all five fields are the same.
+    approval = goal_budget.approval_record(digest, verdict.policy_version, list(eligible), ledger.budget_cents)
+    result.update(warning=approval["warning"],
+                  warning_cents=len(eligible) * goal_budget.WARNING_CENTS_PER_TASK)
+    decision = goal_budget.approval_decision(ledger, approval)
+    if decision == "mismatch":
+        return dict(_error_payload("goal_approval_record_mismatch"), goal_id=goal_id)
+    if decision == "multiple":
+        return dict(_error_payload("goal_approval_record_multiple"), goal_id=goal_id)
+    if decision == "write":
+        written_ok, written_reason, _after = lock.append("approval_recorded", approval, command)
+        if not written_ok:
+            return dict(_error_payload(written_reason), goal_id=goal_id)
+    result["approval_record"] = "reused" if decision == "reuse" else "written"
     created: dict[str, str] = {}
     for sub in plan.tasks:
         if sub.id not in eligible:
@@ -2395,6 +2529,16 @@ def _format_goal_approve_reply(result: dict[str, Any]) -> str:
         f"판정 `{result.get('policy_version')}`)",
         f"- 목표: {_discord_safe(str(result.get('goal') or ''))[:200]}",
     ]
+    if result.get("budget_cents") is not None:
+        # task-0243: the budget this approval was recorded with.
+        record_note = {"written": " · 승인 기록을 예산 장부에 남김", "reused": " · 예산 장부의 같은 승인 기록을 다시 씀"}.get(
+            str(result.get("approval_record") or ""), "")
+        lines.append(f"- 예산: {goal_budget.format_cents(int(result['budget_cents']))}{record_note}")
+        if result.get("warning"):
+            lines.append(
+                f"⚠️ 예산이 만들 task {int(result.get('warning_cents') or 0) // goal_budget.WARNING_CENTS_PER_TASK}개 × $2.50 = "
+                f"{goal_budget.format_cents(int(result.get('warning_cents') or 0))}보다 작습니다. 경고만 하고 승인했습니다."
+            )
     if created:
         lines.append(f"- 만든 TODO task {len(created)}개 (실행하지 않았습니다):")
         for item in created:
@@ -2460,6 +2604,7 @@ def _run_goal_status(goal_id: str) -> dict[str, Any]:
     record, plan, plan_reason = _load_goal_plan(goal_id)
     linked = _goal_task_ids(goal_id)
     unreadable = linked.pop("?", "")
+    all_linked = dict(linked)
     if plan is None and not linked and not unreadable:
         payload = _error_payload(plan_reason)
         if plan_reason == "goal_plan_failed_record":
@@ -2498,7 +2643,105 @@ def _run_goal_status(goal_id: str) -> dict[str, Any]:
     result.update(rows=rows, approved=approved, unreadable=unreadable,
                   next=_goal_next_command(goal_id, rows, approved),
                   usage=_goal_usage(goal_id, {str(row["task_id"]) for row in rows if row.get("task_id")}))
+    # task-0243: the budget ledger and how its approval record stands against the task records. Reads
+    # only: no lock, no write, nothing repaired.
+    ledger = goal_budget.read_ledger(GOAL_BUDGET_DIR, goal_id, REPO_ROOT)
+    approval = goal_budget.approval_state(ledger, all_linked, unreadable, str(result.get("digest") or ""),
+                                          str(result.get("policy_version") or ""))
+    result["budget"] = {
+        "state": ledger.state,
+        "reason": ledger.reason,
+        "budget_cents": ledger.budget_cents,
+        "changes": len(ledger.budget_events),
+        "history": [{key: entry.get(key) for key in ("at", "event", "amount_cents", "previous_cents")}
+                    for entry in ledger.budget_events[-GOAL_BUDGET_HISTORY_LINES:]],
+        "approval": approval,
+    }
+    result["next"] = _goal_budget_next(goal_id, str(result["next"]), approved, ledger.state, approval)
     return result
+
+
+# task-0243: how many budget changes /goal <goal-id> status shows, newest last.
+GOAL_BUDGET_HISTORY_LINES = 5
+GOAL_APPROVAL_CHANGE_LABELS = {"budget_cents": "예산", "plan_sha256": "계획 hash", "policy_version": "판정 버전"}
+
+
+def _goal_budget_next(goal_id: str, next_command: str, approved: bool, ledger_state: str, approval: dict[str, Any]) -> str:
+    """task-0243: the next command once the budget is taken into account. A partial or mismatched
+    approval, or an approval record whose conditions changed, leaves no command: the Owner decides."""
+
+    state = approval.get("state")
+    if state in ("partial", "mismatch"):
+        return "바로 보낼 명령이 없습니다 (승인 기록과 task 기록이 어긋납니다 · Owner 판단 필요, 자동으로 다시 만들지 않습니다)"
+    if state == "recorded_only" and approval.get("conditions_changed"):
+        return "바로 보낼 명령이 없습니다 (승인 기록과 지금 조건이 달라 다시 승인하면 거절됩니다 · Owner 판단 필요)"
+    if not approved and next_command.startswith(f"`/goal {goal_id} approve`"):
+        if ledger_state == "missing":
+            return f"`/goal {goal_id} budget <USD>` (예산이 없으면 승인할 수 없습니다. 정한 뒤 `/goal {goal_id} approve`)"
+        if ledger_state != "ok":
+            return "바로 보낼 명령이 없습니다 (예산 장부를 읽을 수 없어 승인할 수 없습니다 · Owner 판단 필요)"
+    return next_command
+
+
+def _goal_budget_lines(result: dict[str, Any]) -> list[str]:
+    """task-0243: the budget and approval record lines of `/goal <goal-id> status`."""
+
+    budget = result.get("budget") or {}
+    if not budget:
+        return []
+    goal_id = result.get("goal_id")
+    lines: list[str] = []
+    state = budget.get("state")
+    if state == "ok":
+        lines.append(f"- 예산: {goal_budget.format_cents(int(budget['budget_cents']))} (지정·증액 {budget.get('changes')}회) · "
+                     "장부 기준 사용 $0.00 · 호출별 예산 통제는 아직 적용 전 · 팀장 계획 비용은 예산에서 제외")
+        parts = []
+        for entry in budget.get("history") or []:
+            at = str(entry.get("at") or "").replace("T", " ")[:16]
+            if entry.get("event") == "budget_raise":
+                parts.append(f"{at} 증액 {goal_budget.format_cents(int(entry['previous_cents']))}→"
+                             f"{goal_budget.format_cents(int(entry['amount_cents']))}")
+            else:
+                parts.append(f"{at} 지정 {goal_budget.format_cents(int(entry['amount_cents']))}")
+        if parts:
+            lines.append("- 예산 이력(UTC): " + " · ".join(parts))
+    elif state == "missing":
+        if result.get("approved"):
+            lines.append(f"- 예산: 없음 (예산 기능 전에 승인된 목표입니다. `/goal {goal_id} budget <USD>`로 처음 정할 수 있습니다) · "
+                         "팀장 계획 비용은 예산에서 제외")
+        else:
+            lines.append(f"- 예산: 없음. `/goal {goal_id} budget <USD>`로 정해야 승인할 수 있습니다 · 팀장 계획 비용은 예산에서 제외")
+    else:
+        lines.append(f"⚠️ 예산 장부를 읽을 수 없습니다(`{_discord_safe(str(state))}:{_discord_safe(str(budget.get('reason') or ''))}`). "
+                     "승인할 수 없고 자동으로 고치지 않습니다 · Owner 판단 필요 · 팀장 계획 비용은 예산에서 제외")
+    approval = budget.get("approval") or {}
+    status_of = {str(row.get("task_id")): str(row.get("status") or "") for row in result.get("rows") or [] if row.get("task_id")}
+    eligible = list(approval.get("eligible") or [])
+    whole = f"하위 작업 {len(eligible)}개({', '.join(eligible)})"
+    created = [f"{sub} → `{task}` {status_of.get(task, 'unknown')}" for sub, task in approval.get("created") or []]
+    kind = approval.get("state")
+    if kind == "legacy":
+        lines.append("- 승인 기록: 없음 (예산 기능 전에 승인된 목표)")
+    elif kind == "consistent":
+        lines.append(f"- 승인 기록: 일치 · {whole} 모두 task가 있습니다")
+    elif kind == "recorded_only":
+        changed = [GOAL_APPROVAL_CHANGE_LABELS.get(name, name) for name in approval.get("conditions_changed") or []]
+        tail = (f" · 승인 기록 뒤 바뀜: {', '.join(changed)} → 다시 승인하면 거절됩니다 · Owner 판단 필요" if changed
+                else f" · 같은 조건이면 `/goal {goal_id} approve`로 다시 승인할 수 있습니다")
+        lines.append(f"- 승인 기록: 기록만 있고 task 없음 · {whole}{tail}")
+    elif kind in ("partial", "mismatch"):
+        lines.append(f"- 승인 기록: {'일부 생성' if kind == 'partial' else '불일치'} · Owner 판단 필요 (자동으로 다시 만들지 않습니다)")
+        if approval.get("records", 0) > 1:
+            lines.append(f"  · 예산 장부의 승인 기록이 {approval['records']}개입니다")
+        else:
+            lines.append(f"  · 승인 기록의 {whole}")
+            lines.append("  · 생성됨: " + (", ".join(created) if created else "없음"))
+            lines.append("  · 생성되지 않음: " + (", ".join(approval.get("missing") or []) or "없음"))
+        for sub, task in approval.get("extra") or []:
+            lines.append(f"  · 승인 기록 밖 task: {sub} → `{task}`")
+        if approval.get("unreadable"):
+            lines.append(f"  · 읽을 수 없는 task 기록: `{_discord_safe(str(approval['unreadable']))}`")
+    return lines
 
 
 # task-0242: /goal <goal-id> status reads the usage log; a log larger than this is not read.
@@ -2653,6 +2896,7 @@ def _format_goal_status_reply(result: dict[str, Any]) -> str:
     if result.get("unreadable"):
         lines.append(f"⚠️ 읽을 수 없는 task 기록이 있습니다: `{_discord_safe(str(result.get('unreadable')))}`")
     tail = [
+        *_goal_budget_lines(result),
         *_goal_usage_lines(result.get("usage") or {}),
         f"▶️ 다음: {result.get('next')}",
         "ℹ️ 읽기만 했습니다. task 생성, 상태 변경, 실행은 하지 않았습니다.",
@@ -4178,6 +4422,8 @@ def _format_reply(pipeline_result: dict[str, Any]) -> str:
         return "\n\n".join(_goal_reply_messages(pipeline_result))
     if result_type == "goal_approved":
         return _format_goal_approve_reply(pipeline_result)
+    if result_type == "goal_budget":
+        return _format_goal_budget_reply(pipeline_result)
     if result_type == "goal_status":
         return _format_goal_status_reply(pipeline_result)
     if result_type == "help":
@@ -4443,6 +4689,9 @@ def _format_reply(pipeline_result: dict[str, Any]) -> str:
             "⛔ 복구 거절: 마지막 시도의 실행 표지가 없거나, 표지나 표지가 가리키는 프로세스를 확인할 수 없어 실행이 끝났는지 알 수 없습니다.\n"
             f"- 상태와 기록은 바꾸지 않았습니다.\n- reason: `{reason}`"
         )
+    if reason in GOAL_BUDGET_REASON_LABELS:
+        # task-0243: a goal budget refusal, with what to do next.
+        return _format_goal_budget_error(pipeline_result)
     if reason == "goal_plan_failed_record" and pipeline_result.get("goal_usage"):
         # task-0242: `/goal <goal-id> status` on a failed plan: the refusal and what the plan call cost.
         return "\n".join([f"❌ error: `{reason}`", *_goal_usage_lines(pipeline_result["goal_usage"])])
@@ -5129,6 +5378,21 @@ def _run_self_check_suite() -> dict[str, Any]:
                 and _run_command("/goal goal-20990101-000000-000 status x").get("reason") == "usage:/goal <goal-id> approve"
             )
             _record("goal_status_command", goal_status_ok, f"result={goal_status_missing}")
+
+            # task-0243: the budget command is listed, checks the amount first and refuses a goal it
+            # cannot find before the ledger is touched.
+            budget_missing = _run_command("/goal goal-20990101-000000-000 budget 5")
+            budget_bad = _run_command("/goal goal-20990101-000000-000 budget 5.001")
+            goal_budget_ok = (
+                any(str(line).startswith("/goal <goal-id> budget <USD> - ") for line in (help_result.get("lines") or []))
+                and budget_missing.get("reason") == "goal_plan_not_found"
+                and budget_bad.get("reason") == "goal_budget_amount_invalid"
+                and _run_command("/goal goal-20990101-000000-000 budget 0").get("reason") == "goal_budget_amount_out_of_range"
+                and _run_command("/goal goal-20990101-000000-000 budget").get("reason") == "usage:/goal <goal-id> budget <USD>"
+                and "소수 둘째 자리까지" in _format_reply(budget_bad)
+                and goal_budget.parse_amount("$5.00") == goal_budget.parse_amount("5") == (500, "")
+            )
+            _record("goal_budget_command", goal_budget_ok, f"missing={budget_missing} bad={budget_bad}")
 
             # task-0242: the goal usage lines never show an unknown cost or an unreadable log as $0.
             usage_missing = _goal_usage_lines({"available": False, "reason": "usage_log_missing"})

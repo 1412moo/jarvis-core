@@ -2646,6 +2646,20 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
         bot.GOAL_PLAN_DIR = plan_dir
         check("goal approve: every refusal created no task and changed nothing", tree_state() == before)
 
+        # task-0243: no budget, no approval; the refusal writes nothing, the ledger file included.
+        ledger_file = bot.GOAL_BUDGET_DIR / f"{goal_id}.jsonl"
+        unbudgeted = bot._run_command(f"/goal {goal_id} approve")
+        check("goal budget: a goal without a budget is not approved and nothing is written",
+              unbudgeted.get("reason") == "goal_budget_required" and tree_state() == before and not ledger_file.exists()
+              and f"`/goal {goal_id} budget <USD>`" in bot._format_reply(unbudgeted), str(unbudgeted))
+        check("goal budget: before a budget the status names the budget command first",
+              bot._run_command(f"/goal {goal_id} status").get("next", "").startswith(f"`/goal {goal_id} budget <USD>`"))
+        budgeted = bot._run_command(f"/goal {goal_id} budget $10.00")
+        check("goal budget: the Owner's first budget is recorded as integer cents",
+              budgeted.get("result_type") == "goal_budget" and budgeted.get("event") == "budget_set"
+              and budgeted.get("amount_cents") == 1000 and budgeted.get("seq") == 1
+              and "지정 $10.00" in bot._format_reply(budgeted), str(budgeted))
+
         # task-0241: `/goal <goal-id> status` reads the plan and the linked tasks and writes nothing.
         pending = bot._run_command(f"/goal {goal_id} status")
         pending_rows = {row["id"]: row for row in pending.get("rows") or []}
@@ -2726,8 +2740,16 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
               all(task_id in reply for task_id in ids.values()) and "판정 needs_owner" in reply
               and "제목이 다른 작업 종류를 고르게 됨" in reply and "실행하지 않았습니다" in reply
               and "`/go <task-id>`" in reply and "accept" in reply and len(reply) <= bot.DISCORD_MESSAGE_CHARS, reply)
+        ledger_lines = [json.loads(x) for x in ledger_file.read_text(encoding="utf-8").splitlines()]
+        check("goal budget: the approval is recorded once in the ledger, with the five reuse fields",
+              [x["event"] for x in ledger_lines] == ["budget_set", "approval_recorded"]
+              and ledger_lines[1]["plan_sha256"] == job.get("digest") and ledger_lines[1]["eligible"] == ["T1", "T2", "T3"]
+              and ledger_lines[1]["budget_cents"] == 1000 and ledger_lines[1]["warning"] is False
+              and ledger_lines[1]["command"] == f"/goal {goal_id} approve"
+              and approved.get("approval_record") == "written" and "- 예산: $10.00" in reply, str(ledger_lines))
         check("goal approve: a second approval of the same goal is refused and creates nothing",
-              bot._run_command(f"/goal {goal_id} approve").get("reason") == "goal_already_approved" and tree_state() == after)
+              bot._run_command(f"/goal {goal_id} approve").get("reason") == "goal_already_approved" and tree_state() == after
+              and ledger_file.read_text(encoding="utf-8").count("\n") == 2)
         progress = bot._run_command(f"/goal {goal_id} status")
         progress_rows = {row["id"]: row for row in progress.get("rows") or []}
         check("goal status: after approval each task is shown with its status and the left-out sub-tasks without one",
@@ -2760,7 +2782,11 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
             goal_task("T3", title="용어집 후속 정리", depends_on=["T2"]),
         ]))
         none_job = bot._run_goal_job("Console에 화면을 더해 줘")
+        bot._run_command(f"/goal {none_job.get('goal_id')} budget 5")
         none_approved = bot._run_command(f"/goal {none_job.get('goal_id')} approve")
+        none_ledger = (bot.GOAL_BUDGET_DIR / f"{none_job.get('goal_id')}.jsonl").read_text(encoding="utf-8")
+        check("goal budget: an approval with nothing to create records no approval",
+              none_ledger.count("\n") == 1 and '"budget_set"' in none_ledger and "approval_recorded" not in none_ledger)
         check("goal approve: a plan with nothing to create writes no task and says why for each sub-task",
               none_approved.get("ok") is False and none_approved.get("reason") == "goal_no_task_to_create"
               and none_approved.get("created") == [] and tree_state() == after
@@ -2999,10 +3025,428 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
 
     source = Path(bot.__file__).read_text(encoding="utf-8")
     approve_source = source[source.index("def _run_goal_approve"):source.index("def _goal_brief_for")]
-    check("goal approve: the approval calls no Worker, pipeline, lead or git and takes no lock",
+    check("goal approve: the approval calls no Worker, pipeline, lead or git and takes no Worker lock",
           all(name not in approve_source for name in ("_run_worker_job", "run_pipeline", "run_report", "run_lead",
                                                        "run_goal_plan", "_git(", "subprocess", "_acquire_worker_locks",
                                                        "_apply_task_status_transition")))
+
+
+def goal_budget_flow(bot, clone: Path) -> None:
+    """task-0243: the goal budget ledger, `/goal <goal-id> budget <USD>`, the budget check and approval
+    record of `/goal <goal-id> approve`, and what `/goal <goal-id> status` shows of them. Every ledger of
+    this flow is beside the clone; nothing runs and no Worker or lead lock is taken."""
+
+    import time
+
+    import claude_lead
+    import goal_budget
+
+    tasks_dir = clone / "memory" / "tasks"
+
+    # Amounts: USD with at most two decimals, an optional "$", ASCII digits, $0.01..$100.00, no float.
+    amounts = {"5": 500, "$5.00": 500, "12.5": 1250, "0.01": 1, "$100.00": 10000, "100": 10000, "005": 500}
+    check("goal budget: amounts become integer cents, $5 and 5 alike",
+          all(goal_budget.parse_amount(text) == (cents, "") for text, cents in amounts.items()),
+          str({text: goal_budget.parse_amount(text) for text in amounts}))
+    bad_amounts = {"5.001": "invalid", "-1": "invalid", "1e3": "invalid", "5,00": "invalid", "５": "invalid",
+                   "": "invalid", "$": "invalid", "5.": "invalid", ".5": "invalid", " 5": "invalid", "$$5": "invalid",
+                   "0": "out_of_range", "0.00": "out_of_range", "100.01": "out_of_range", "999.99": "out_of_range"}
+    check("goal budget: every other amount is refused, a format apart from a range",
+          all(goal_budget.parse_amount(text) == (None, f"goal_budget_amount_{kind}") for text, kind in bad_amounts.items())
+          and goal_budget.parse_amount(5) == (None, "goal_budget_amount_invalid"),
+          str({text: goal_budget.parse_amount(text) for text in bad_amounts}))
+    check("goal budget: cents are shown as dollars", goal_budget.format_cents(1) == "$0.01" and goal_budget.format_cents(1250) == "$12.50")
+
+    # The ledger alone.
+    unit_dir = clone.parent / "goal-budget-unit"
+    gid = "goal-20990102-000000-001"
+    path = goal_budget.ledger_path(unit_dir, gid)
+    check("goal budget: a goal without a ledger has no budget",
+          goal_budget.read_ledger(unit_dir, gid, clone).state == "missing" and not unit_dir.exists())
+    first = goal_budget.set_budget(unit_dir, gid, clone, 500, f"/goal {gid} budget 5")
+    raised = goal_budget.set_budget(unit_dir, gid, clone, 1000, f"/goal {gid} budget 10")
+    again = goal_budget.set_budget(unit_dir, gid, clone, 1000, f"/goal {gid} budget 10")
+    lower = goal_budget.set_budget(unit_dir, gid, clone, 900, f"/goal {gid} budget 9")
+    ledger = goal_budget.read_ledger(unit_dir, gid, clone)
+    check("goal budget: set once, raised only to a larger total, the same total twice raises once",
+          first.get("ok") and first.get("event") == "budget_set" and raised.get("ok") and raised.get("event") == "budget_raise"
+          and raised.get("previous_cents") == 500 and again.get("reason") == "goal_budget_not_increased"
+          and lower.get("reason") == "goal_budget_not_increased" and lower.get("current_cents") == 1000
+          and ledger.state == "ok" and ledger.budget_cents == 1000 and [x["seq"] for x in ledger.entries] == [1, 2],
+          str((first, raised, again, lower, ledger)))
+    good = path.read_bytes()
+    first_line = good.split(b"\n")[0].decode("utf-8")
+
+    def line(**fields) -> str:
+        entry = json.loads(first_line)
+        entry.update(fields)
+        return json.dumps(entry, ensure_ascii=False)
+
+    raise_line = json.loads(good.split(b"\n")[1].decode("utf-8"))
+    corrupt = {
+        "no newline at the end": good[:-1],
+        "a CRLF line end": good.replace(b"\n", b"\r\n"),
+        "not UTF-8": good + b"\xff\n",
+        "not JSON": good + b"{not json\n",
+        "a seq gap": good + (json.dumps(dict(raise_line, seq=4, amount_cents=2000, previous_cents=1000)) + "\n").encode(),
+        "another goal": (line(goal_id="goal-20990102-000000-002") + "\n").encode(),
+        "an unknown event": good + (json.dumps(dict(raise_line, seq=3, event="budget_lower")) + "\n").encode(),
+        "an extra key": (line(note="x") + "\n").encode(),
+        "an amount out of range": (line(amount_cents=10001) + "\n").encode(),
+        "an amount that is a bool": (line(amount_cents=True) + "\n").encode(),
+        "a lowered budget": good + (json.dumps(dict(raise_line, seq=3, amount_cents=800, previous_cents=1000)) + "\n").encode(),
+        "a first line that is not budget_set": (json.dumps(dict(raise_line, seq=1)) + "\n").encode(),
+        "a second budget_set": good + (line(seq=3) + "\n").encode(),
+        "too large": good + b" " * goal_budget.LEDGER_MAX_BYTES + b"\n",
+    }
+    states = {}
+    for name, data in corrupt.items():
+        path.write_bytes(data)
+        states[name] = goal_budget.read_ledger(unit_dir, gid, clone).state
+    check("goal budget: every ledger that is not exactly a ledger is corrupt, never a budget",
+          all(state == "corrupt" for state in states.values()), str(states))
+    path.write_bytes(corrupt["a CRLF line end"])
+    check("goal budget: a corrupt ledger takes no new budget and is not repaired",
+          goal_budget.set_budget(unit_dir, gid, clone, 2000, f"/goal {gid} budget 20").get("reason") == "goal_budget_ledger_invalid"
+          and path.read_bytes() == corrupt["a CRLF line end"])
+    path.write_bytes(b"")
+    check("goal budget: an empty file (a first write that failed) is no budget, and a budget can still be set",
+          goal_budget.read_ledger(unit_dir, gid, clone).state == "missing"
+          and goal_budget.set_budget(unit_dir, gid, clone, 500, f"/goal {gid} budget 5").get("seq") == 1)
+    path.write_bytes(good)
+    path.unlink()
+    path.mkdir()
+    check("goal budget: a ledger path that is not a file is unreadable and takes no budget",
+          goal_budget.read_ledger(unit_dir, gid, clone).state == "unreadable"
+          and goal_budget.set_budget(unit_dir, gid, clone, 500, "x").get("ok") is False)
+    path.rmdir()
+    path.write_bytes(good)
+    inside = clone / "goal-budgets-inside"
+    check("goal budget: a ledger folder inside the repository is never read or written",
+          goal_budget.read_ledger(inside, gid, clone).reason == "budget_dir_inside_repo"
+          and goal_budget.set_budget(inside, gid, clone, 500, "x").get("reason") == "goal_budget_ledger_invalid"
+          and not inside.exists())
+    check("goal budget: a goal id that is not one is refused",
+          goal_budget.read_ledger(unit_dir, "../x", clone).state == "unreadable"
+          and goal_budget.set_budget(unit_dir, "goal-1", clone, 500, "x").get("ok") is False)
+    file_dir = clone.parent / "goal-budget-a-file"
+    file_dir.write_text("x", encoding="utf-8")
+    check("goal budget: a ledger folder that cannot be made is a failed write",
+          goal_budget.set_budget(file_dir, gid, clone, 500, "x").get("reason") == "goal_budget_ledger_write_failed")
+    file_dir.unlink()
+    held, _ = goal_budget.take_lock(unit_dir, gid, clone)
+    busy = goal_budget.set_budget(unit_dir, gid, clone, 2000, "x")
+    check("goal budget: while another holder has the ledger lock nothing is written",
+          held is not None and busy.get("reason") == "goal_budget_busy" and path.read_bytes() == good, str(busy))
+    held.release()
+    real_fsync = goal_budget._fsync
+
+    def failing_fsync(handle: int) -> None:
+        raise OSError("forced")
+
+    goal_budget._fsync = failing_fsync
+    try:
+        unsynced = goal_budget.set_budget(unit_dir, gid, clone, 2000, f"/goal {gid} budget 20")
+    finally:
+        goal_budget._fsync = real_fsync
+    check("goal budget: a write that cannot be confirmed is reported as failed",
+          unsynced.get("reason") == "goal_budget_ledger_write_failed", str(unsynced))
+    two = goal_budget.Ledger(gid, "ok", "", [
+        {"event": "approval_recorded", "plan_sha256": "a" * 64, "policy_version": "v0", "eligible": ["T1"],
+         "budget_cents": 500, "warning": False}] * 2, 500)
+    base = goal_budget.approval_record("a" * 64, "v0", ["T1"], 500)
+    one = goal_budget.Ledger(gid, "ok", "", two.entries[:1], 500)
+    check("goal budget: an approval record is reused only when all five fields are the same",
+          goal_budget.approval_decision(goal_budget.Ledger(gid, "ok", "", [], 500), base) == "write"
+          and goal_budget.approval_decision(one, base) == "reuse"
+          and all(goal_budget.approval_decision(one, dict(base, **{name: value})) == "mismatch"
+                  for name, value in (("plan_sha256", "b" * 64), ("policy_version", "v1"), ("eligible", ["T1", "T2"]),
+                                      ("budget_cents", 1000), ("warning", True)))
+          and goal_budget.approval_decision(one, dict(base, eligible=["T2"])) == "mismatch"
+          and goal_budget.approval_decision(two, base) == "multiple")
+    check("goal budget: the warning is a budget under $2.50 for each task to create",
+          goal_budget.warning_for(749, 3) is True and goal_budget.warning_for(750, 3) is False)
+
+    # The bot: plans, budget, approve and status.
+    def answer(text: str):
+        payload = {"result": text, "total_cost_usd": 0.1}
+        return lambda prompt, root: subprocess.CompletedProcess(["claude"], 0, json.dumps(payload), "")
+
+    subs = [goal_task("T1", title="용어 표기 정리"), goal_task("T2", title="용어 예문 보강"),
+            goal_task("T3", title="용어 마무리 점검")]
+    real_run_claude, real_plan_dir, real_usage_log = claude_lead._run_claude, bot.GOAL_PLAN_DIR, claude_worker.USAGE_LOG
+    real_write = bot.write_task_file
+    plan_dir = clone.parent / "goal-budget-plans"
+    claude_worker.USAGE_LOG = clone.parent / "goal-budget-usage.jsonl"
+    claude_lead.LEAD_REPO_ROOT = clone
+    bot.GOAL_PLAN_DIR = plan_dir
+    claude_lead._run_claude = answer(goal_answer(subs))
+
+    def new_goal() -> str:
+        time.sleep(0.01)
+        return str(bot._run_goal_job("Studyroom 용어집을 예산 안에서 정리해 줘").get("goal_id") or "")
+
+    def ledger_of(goal_id: str) -> list[dict]:
+        file = bot.GOAL_BUDGET_DIR / f"{goal_id}.jsonl"
+        return [json.loads(x) for x in file.read_text(encoding="utf-8").splitlines()] if file.exists() else []
+
+    def linked(goal_id: str) -> dict:
+        return bot._goal_task_ids(goal_id)
+
+    def failing_write(fail_on: int):
+        calls = {"n": 0}
+
+        class Refused:
+            def to_dict(self) -> dict:
+                return {"result_type": "error", "reason": "forced_write_failure"}
+
+        def write(draft, *args, **kwargs):
+            calls["n"] += 1
+            return Refused() if calls["n"] == fail_on else real_write(draft, *args, **kwargs)
+
+        return write
+
+    try:
+        goals = [new_goal() for _ in range(9)]
+        check("goal budget: the flow's goals are distinct", len(set(goals)) == 9 and all(goals), str(goals))
+        g_raise, g_reuse, g_warn, g_part, g_multi, g_sync, g_ro, g_busy, g_corrupt = goals
+
+        check("goal budget: only the Owner may set a budget",
+              bot._authorize_command(f"/goal {g_raise} budget 5", "not-the-owner")[0] is False)
+        check("goal budget: a goal without a plan to approve or a task takes no budget, and nothing is written",
+              bot._run_command("/goal goal-20990101-000000-000 budget 5").get("reason") == "goal_plan_not_found"
+              and not (bot.GOAL_BUDGET_DIR / "goal-20990101-000000-000.jsonl").exists())
+        check("goal budget: a malformed budget command is its own usage, and approve's usage is unchanged",
+              bot._run_command(f"/goal {g_raise} budget").get("reason") == "usage:/goal <goal-id> budget <USD>"
+              and bot._run_command(f"/goal {g_raise} budget 5 6").get("reason") == "usage:/goal <goal-id> budget <USD>"
+              and bot._run_command(f"/goal {g_raise} budget 5.001").get("reason") == "goal_budget_amount_invalid"
+              and bot._run_command(f"/goal {g_raise} approve now").get("reason") == "usage:/goal <goal-id> approve"
+              and not ledger_of(g_raise))
+        check("goal budget: the help lists the budget command",
+              any(str(line).startswith("/goal <goal-id> budget <USD> - ") for line in bot._run_help("/help").get("lines") or []))
+
+        # Owner test 1: a record of $5.00 with no task, then a raise to $10.00: the record is not reused.
+        bot._run_command(f"/goal {g_raise} budget $5.00")
+        bot.write_task_file = failing_write(1)
+        try:
+            zero = bot._run_command(f"/goal {g_raise} approve")
+        finally:
+            bot.write_task_file = real_write
+        recorded = ledger_of(g_raise)
+        check("goal budget: an approval whose first task fails leaves its record and no task",
+              str(zero.get("reason")).startswith("goal_task_not_created:T1") and not linked(g_raise)
+              and [x["event"] for x in recorded] == ["budget_set", "approval_recorded"]
+              and recorded[1]["budget_cents"] == 500 and recorded[1]["warning"] is True, str((zero, recorded)))
+        same_status = bot._run_command(f"/goal {g_raise} status")
+        check("goal budget: status shows the record without a task and that the same approval may be sent again",
+              same_status.get("budget", {}).get("approval", {}).get("state") == "recorded_only"
+              and "기록만 있고 task 없음" in bot._format_reply(same_status)
+              and same_status.get("next", "").startswith(f"`/goal {g_raise} approve`"), bot._format_reply(same_status))
+        bot._run_command(f"/goal {g_raise} budget $10.00")
+        changed_status = bot._run_command(f"/goal {g_raise} status")
+        mismatch = bot._run_command(f"/goal {g_raise} approve")
+        check("goal budget: after a raise the old record is not reused; the approval is refused and nothing is written",
+              mismatch.get("reason") == "goal_approval_record_mismatch" and not linked(g_raise)
+              and len(ledger_of(g_raise)) == 3 and "Owner 판단 필요" in bot._format_reply(mismatch), str(mismatch))
+        check("goal budget: status names the budget change and leaves no command",
+              changed_status.get("budget", {}).get("approval", {}).get("conditions_changed") == ["budget_cents"]
+              and "승인 기록 뒤 바뀜: 예산" in bot._format_reply(changed_status)
+              and changed_status.get("next", "").startswith("바로 보낼 명령이 없습니다"), bot._format_reply(changed_status))
+
+        # Owner test 2: the same budget and the same conditions reuse the record.
+        bot._run_command(f"/goal {g_reuse} budget 5")
+        bot.write_task_file = failing_write(1)
+        try:
+            bot._run_command(f"/goal {g_reuse} approve")
+        finally:
+            bot.write_task_file = real_write
+        reused = bot._run_command(f"/goal {g_reuse} approve")
+        check("goal budget: with the same budget and conditions the record is reused and the tasks are made",
+              reused.get("ok") is True and reused.get("approval_record") == "reused" and sorted(linked(g_reuse)) == ["T1", "T2", "T3"]
+              and [x["event"] for x in ledger_of(g_reuse)] == ["budget_set", "approval_recorded"]
+              and reused.get("warning") is True and "경고만 하고 승인했습니다" in bot._format_reply(reused), str(reused)[:500])
+        reused_status = bot._run_command(f"/goal {g_reuse} status")
+        check("goal budget: status of a whole approval says it matches",
+              reused_status.get("budget", {}).get("approval", {}).get("state") == "consistent"
+              and "승인 기록: 일치" in bot._format_reply(reused_status))
+
+        # Owner test 3: the warning alone differs.
+        bot._run_command(f"/goal {g_warn} budget 5")
+        bot.write_task_file = failing_write(1)
+        try:
+            bot._run_command(f"/goal {g_warn} approve")
+        finally:
+            bot.write_task_file = real_write
+        real_warning = goal_budget.WARNING_CENTS_PER_TASK
+        goal_budget.WARNING_CENTS_PER_TASK = 100
+        try:
+            warn_only = bot._run_command(f"/goal {g_warn} approve")
+        finally:
+            goal_budget.WARNING_CENTS_PER_TASK = real_warning
+        check("goal budget: a warning that differs alone refuses the reuse and writes nothing",
+              warn_only.get("reason") == "goal_approval_record_mismatch" and not linked(g_warn) and len(ledger_of(g_warn)) == 2,
+              str(warn_only))
+
+        # Owner tests 4 and 5: some tasks made; status tells each part; a new approval makes no task.
+        bot._run_command(f"/goal {g_part} budget 10")
+        bot.write_task_file = failing_write(2)
+        try:
+            partial = bot._run_command(f"/goal {g_part} approve")
+        finally:
+            bot.write_task_file = real_write
+        made = linked(g_part)
+        part_status = bot._run_command(f"/goal {g_part} status")
+        part_approval = part_status.get("budget", {}).get("approval", {})
+        part_reply = bot._format_reply(part_status)
+        check("goal budget: a partial approval keeps the task it made and its one record",
+              str(partial.get("reason")).startswith("goal_task_not_created:T2") and sorted(made) == ["T1"]
+              and [x["event"] for x in ledger_of(g_part)] == ["budget_set", "approval_recorded"], str(partial)[:300])
+        check("goal budget: status tells the whole record, the made task, the missing ones and that the Owner decides",
+              part_approval.get("state") == "partial" and part_approval.get("eligible") == ["T1", "T2", "T3"]
+              and part_approval.get("created") == [("T1", made.get("T1"))] and part_approval.get("missing") == ["T2", "T3"]
+              and "승인 기록: 일부 생성 · Owner 판단 필요" in part_reply
+              and "승인 기록의 하위 작업 3개(T1, T2, T3)" in part_reply
+              and f"생성됨: T1 → `{made.get('T1')}` TODO" in part_reply and "생성되지 않음: T2, T3" in part_reply
+              and part_status.get("next", "").startswith("바로 보낼 명령이 없습니다")
+              and len(part_reply) <= bot.DISCORD_MESSAGE_CHARS, part_reply)
+        t1_file = tasks_dir / f"{made.get('T1')}.md"
+        t1_before = t1_file.read_bytes()
+        files_before = sorted(p.name for p in tasks_dir.glob("*.md"))
+        retry = bot._run_command(f"/goal {g_part} approve")
+        check("goal budget: a new approval of a partial goal is refused and makes no duplicate task",
+              retry.get("reason") == "goal_already_approved" and linked(g_part) == made
+              and sorted(p.name for p in tasks_dir.glob("*.md")) == files_before and t1_file.read_bytes() == t1_before
+              and len(ledger_of(g_part)) == 2, str(retry))
+        extra = tasks_dir / "task-8991-goal-budget-extra.md"
+        extra.write_text(t1_before.decode("utf-8").replace(made["T1"], extra.stem).replace("- goal_task: `T1`", "- goal_task: `T9`"),
+                         encoding="utf-8")
+        extra_status = bot._run_command(f"/goal {g_part} status")
+        extra.write_text(t1_before.decode("utf-8").replace(made["T1"], extra.stem).replace("- goal_task: `T1`\n", ""),
+                         encoding="utf-8")
+        unreadable_status = bot._run_command(f"/goal {g_part} status")
+        extra.unlink()
+        check("goal budget: a task outside the record or an unreadable task record is a mismatch for the Owner",
+              extra_status.get("budget", {}).get("approval", {}).get("state") == "mismatch"
+              and "승인 기록 밖 task: T9" in bot._format_reply(extra_status)
+              and unreadable_status.get("budget", {}).get("approval", {}).get("state") == "mismatch"
+              and "읽을 수 없는 task 기록" in bot._format_reply(unreadable_status), bot._format_reply(extra_status))
+
+        # More than one record.
+        bot._run_command(f"/goal {g_multi} budget 10")
+        lock, _ = goal_budget.take_lock(bot.GOAL_BUDGET_DIR, g_multi, bot.REPO_ROOT)
+        record = goal_budget.approval_record("c" * 64, "v0", ["T1"], 1000)
+        lock.append("approval_recorded", record, "x")
+        lock.append("approval_recorded", record, "x")
+        lock.release()
+        multi = bot._run_command(f"/goal {g_multi} approve")
+        check("goal budget: a ledger with two approval records is refused and nothing is written",
+              multi.get("reason") == "goal_approval_record_multiple" and not linked(g_multi) and len(ledger_of(g_multi)) == 3
+              and bot._run_command(f"/goal {g_multi} status").get("budget", {}).get("approval", {}).get("state") == "mismatch")
+
+        # A record that was written but could not be confirmed is reused by the next approval.
+        bot._run_command(f"/goal {g_sync} budget 10")
+        goal_budget._fsync = failing_fsync
+        try:
+            unconfirmed = bot._run_command(f"/goal {g_sync} approve")
+        finally:
+            goal_budget._fsync = real_fsync
+        linked_after_refusal = linked(g_sync)
+        landed = ledger_of(g_sync)
+        after_sync = bot._run_command(f"/goal {g_sync} approve")
+        check("goal budget: an approval record that cannot be confirmed refuses the approval with no task",
+              unconfirmed.get("reason") == "goal_budget_ledger_write_failed" and not linked_after_refusal
+              and "task를 하나도 만들지 않았습니다" in bot._format_reply(unconfirmed),
+              str((unconfirmed, linked_after_refusal, bot._format_reply(unconfirmed))))
+        check("goal budget: the next approval reuses the record that did land, without a second one",
+              [x["event"] for x in landed] == ["budget_set", "approval_recorded"]
+              and after_sync.get("approval_record") == "reused" and len(ledger_of(g_sync)) == 2
+              and sorted(linked(g_sync)) == ["T1", "T2", "T3"], str(after_sync)[:300])
+
+        # A ledger that cannot be written refuses the approval before any task.
+        bot._run_command(f"/goal {g_ro} budget 10")
+        ro_file = bot.GOAL_BUDGET_DIR / f"{g_ro}.jsonl"
+        os.chmod(ro_file, stat.S_IREAD)
+        try:
+            read_only = bot._run_command(f"/goal {g_ro} approve")
+        finally:
+            os.chmod(ro_file, stat.S_IREAD | stat.S_IWRITE)
+        check("goal budget: a ledger that cannot be written refuses the approval and makes no task",
+              read_only.get("reason") == "goal_budget_ledger_write_failed" and not linked(g_ro) and len(ledger_of(g_ro)) == 1,
+              str(read_only))
+
+        # The ledger lock held elsewhere.
+        bot._run_command(f"/goal {g_busy} budget 10")
+        held, _ = goal_budget.take_lock(bot.GOAL_BUDGET_DIR, g_busy, bot.REPO_ROOT)
+        try:
+            busy_approve = bot._run_command(f"/goal {g_busy} approve")
+            busy_budget = bot._run_command(f"/goal {g_busy} budget 20")
+        finally:
+            held.release()
+        check("goal budget: while the ledger lock is held neither approve nor budget writes anything",
+              busy_approve.get("reason") == "goal_budget_busy" and busy_budget.get("reason") == "goal_budget_busy"
+              and not linked(g_busy) and len(ledger_of(g_busy)) == 1)
+
+        # A corrupt ledger.
+        bot._run_command(f"/goal {g_corrupt} budget 10")
+        corrupt_file = bot.GOAL_BUDGET_DIR / f"{g_corrupt}.jsonl"
+        corrupt_file.write_bytes(corrupt_file.read_bytes()[:-1])
+        corrupt_bytes = corrupt_file.read_bytes()
+        bad_approve = bot._run_command(f"/goal {g_corrupt} approve")
+        bad_budget = bot._run_command(f"/goal {g_corrupt} budget 20")
+        bad_status = bot._run_command(f"/goal {g_corrupt} status")
+        check("goal budget: a corrupt ledger refuses approve and budget, is shown as such and is left as it is",
+              bad_approve.get("reason") == "goal_budget_ledger_invalid" and bad_budget.get("reason") == "goal_budget_ledger_invalid"
+              and not linked(g_corrupt) and corrupt_file.read_bytes() == corrupt_bytes
+              and "예산 장부를 읽을 수 없습니다" in bot._format_reply(bad_status)
+              and "팀장 계획 비용은 예산에서 제외" in bot._format_reply(bad_status)
+              and bad_status.get("next", "").startswith("바로 보낼 명령이 없습니다"), bot._format_reply(bad_status))
+
+        # A goal approved before task-0243 (tasks, no ledger) may get its first budget.
+        legacy_ledger = bot.GOAL_BUDGET_DIR / f"{g_reuse}.jsonl"
+        kept = legacy_ledger.read_bytes()
+        legacy_ledger.unlink()
+        legacy_status = bot._run_command(f"/goal {g_reuse} status")
+        legacy_budget = bot._run_command(f"/goal {g_reuse} budget 20")
+        check("goal budget: a goal approved before task-0243 shows no record and takes a first budget",
+              legacy_status.get("budget", {}).get("approval", {}).get("state") == "legacy"
+              and "예산 기능 전에 승인된 목표" in bot._format_reply(legacy_status)
+              and "팀장 계획 비용은 예산에서 제외" in bot._format_reply(legacy_status)
+              and legacy_budget.get("event") == "budget_set" and legacy_budget.get("amount_cents") == 2000, str(legacy_budget))
+        legacy_ledger.write_bytes(kept)
+
+        # The budget lines of status, and status writes nothing.
+        ok_status = bot._run_command(f"/goal {g_raise} status")
+        ok_reply = bot._format_reply(ok_status)
+        snapshot = sorted((p.name, p.read_bytes()) for p in bot.GOAL_BUDGET_DIR.iterdir() if p.suffix == ".jsonl")
+        tasks_snapshot = sorted(p.name for p in tasks_dir.glob("*.md"))
+        for goal_id in goals:
+            bot._format_reply(bot._run_command(f"/goal {goal_id} status"))
+        check("goal budget: status shows the budget, its history and that no run is held to it yet",
+              "- 예산: $10.00 (지정·증액 2회) · 장부 기준 사용 $0.00 · 호출별 예산 통제는 아직 적용 전 · 팀장 계획 비용은 예산에서 제외" in ok_reply
+              and "지정 $5.00" in ok_reply and "증액 $5.00→$10.00" in ok_reply, ok_reply)
+        check("goal budget: status writes nothing: no ledger line, no task",
+              sorted((p.name, p.read_bytes()) for p in bot.GOAL_BUDGET_DIR.iterdir() if p.suffix == ".jsonl") == snapshot
+              and sorted(p.name for p in tasks_dir.glob("*.md")) == tasks_snapshot)
+
+        # /work and a task without a goal link are untouched.
+        ledgers = sorted(p.name for p in bot.GOAL_BUDGET_DIR.iterdir())
+        plain = bot._run_command("/work Studyroom glossary에 예산과 무관한 용어 추가")
+        check("goal budget: /work makes its task as before and writes no ledger",
+              plain.get("result_type") == "work_planned" and plain.get("task_id")
+              and sorted(p.name for p in bot.GOAL_BUDGET_DIR.iterdir()) == ledgers, str(plain)[:300])
+    finally:
+        bot.write_task_file = real_write
+        goal_budget._fsync = real_fsync
+        claude_lead._run_claude, bot.GOAL_PLAN_DIR = real_run_claude, real_plan_dir
+        claude_worker.USAGE_LOG = real_usage_log
+        claude_lead.LEAD_REPO_ROOT = None
+
+    source = Path(bot.__file__).read_text(encoding="utf-8")
+    go_source = source[source.index("def _run_go("):source.index("def _run_go(") + 20000]
+    go_source = go_source[:go_source.index("\ndef ", 10)]
+    worker_source = (REPO_ROOT / "orchestrator" / "worker" / "claude_worker.py").read_text(encoding="utf-8")
+    check("goal budget: no run reads the budget in stage 1 (/go and the Worker pipeline never name it)",
+          "goal_budget" not in go_source and "goal_budget" not in worker_source and "GOAL_BUDGET" not in go_source)
 
 
 def discussion_flow(bot, clone: Path, status_of) -> None:
@@ -3206,6 +3650,8 @@ def bot_flow(clone: Path, worktrees: Path) -> None:
     import bot_minimal as bot
 
     bot.REPO_ROOT = clone
+    # task-0243: the goal budget ledgers of this run stay beside the clone, never in the real folder.
+    bot.GOAL_BUDGET_DIR = clone.parent / "goal-budgets"
     bot.write_task_file = functools.partial(bot.write_task_file, tasks_dir=clone / "memory" / "tasks")
     audits: list[str] = []
     bot._audit_owner_approval = lambda **kw: audits.append("approval") or None
@@ -3483,6 +3929,7 @@ def bot_flow(clone: Path, worktrees: Path) -> None:
     lead_flow(bot, clone, status_of)
     goal_flow(bot, clone)
     goal_approve_flow(bot, clone, status_of)
+    goal_budget_flow(bot, clone)
     discussion_flow(bot, clone, status_of)
     call_flow(bot, clone)
     report_bot_flow(bot, clone, status_of)
@@ -4245,6 +4692,17 @@ def main() -> int:
     claude_worker.CLAUDE_BIN = "fakeclaude"
     claude_worker.WORKER_TIMEOUT_SECONDS = 5
     tmp = Path(tempfile.mkdtemp(prefix="jarvis_worker_smoke_"))
+    # task-0243: the real goal budget folder (default and configured) is the same after the run.
+    real_budget_dirs = {Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "jarvis-core" / "goal-budgets",
+                        claude_worker.REPORT_DIR.parent / "goal-budgets"}
+    if os.environ.get("JARVIS_GOAL_BUDGET_DIR"):
+        real_budget_dirs.add(Path(os.environ["JARVIS_GOAL_BUDGET_DIR"]))
+
+    def budget_dirs_state() -> list:
+        return [(str(d), sorted((p.name, p.stat().st_size) for p in d.iterdir()) if d.is_dir() else d.exists())
+                for d in sorted(real_budget_dirs)]
+
+    real_budget_before = budget_dirs_state()
     owner_review_results: dict[str, dict] = {}
     try:
         clone, fake_dir = make_env(tmp)
@@ -4651,6 +5109,8 @@ def main() -> int:
     finally:
         removed = remove_tree(tmp)
     check("cleanup: this run's temporary directory is removed", removed, str(tmp))
+    check("goal budget: the real goal budget folder is untouched by the smoke run",
+          budget_dirs_state() == real_budget_before, str(real_budget_before))
 
     failed = [name for name, ok, _ in RESULTS if not ok]
     print(f"total={len(RESULTS)} failed={len(failed)}")
