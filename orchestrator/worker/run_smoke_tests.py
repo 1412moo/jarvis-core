@@ -3355,12 +3355,27 @@ def goal_budget_flow(bot, clone: Path) -> None:
         after_sync = bot._run_command(f"/goal {g_sync} approve")
         check("goal budget: an approval record that cannot be confirmed refuses the approval with no task",
               unconfirmed.get("reason") == "goal_budget_ledger_write_failed" and not linked_after_refusal
-              and "task를 하나도 만들지 않았습니다" in bot._format_reply(unconfirmed),
+              and "task를 하나도 만들지 않았습니다" in bot._format_reply(unconfirmed)
+              and "써졌을 수 있습니다" in bot._format_reply(unconfirmed)
+              and f"`/goal {g_sync} status`" in bot._format_reply(unconfirmed),
               str((unconfirmed, linked_after_refusal, bot._format_reply(unconfirmed))))
         check("goal budget: the next approval reuses the record that did land, without a second one",
               [x["event"] for x in landed] == ["budget_set", "approval_recorded"]
               and after_sync.get("approval_record") == "reused" and len(ledger_of(g_sync)) == 2
               and sorted(linked(g_sync)) == ["T1", "T2", "T3"], str(after_sync)[:300])
+        # task-0243 repair 3: a budget raise that cannot be confirmed may still have landed; the reply says so.
+        goal_budget._fsync = failing_fsync
+        try:
+            unsure_raise = bot._run_command(f"/goal {g_sync} budget 20")
+        finally:
+            goal_budget._fsync = real_fsync
+        unsure_reply = bot._format_reply(unsure_raise)
+        check("goal budget: a raise that cannot be confirmed tells the Owner it may have landed and how to check",
+              unsure_raise.get("reason") == "goal_budget_ledger_write_failed"
+              and "써졌을 수 있습니다" in unsure_reply and f"`/goal {g_sync} status`" in unsure_reply
+              and "처리하지 않았습니다" not in unsure_reply
+              and ledger_of(g_sync)[-1].get("amount_cents") == 2000
+              and bot._run_command(f"/goal {g_sync} budget 20").get("reason") == "goal_budget_not_increased", unsure_reply)
 
         # A ledger that cannot be written refuses the approval before any task.
         bot._run_command(f"/goal {g_ro} budget 10")

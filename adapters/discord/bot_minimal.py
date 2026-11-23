@@ -2303,7 +2303,9 @@ def _format_goal_budget_reply(result: dict[str, Any]) -> str:
 GOAL_BUDGET_REASON_LABELS = {
     "goal_budget_required": "예산이 없어 승인하지 않았습니다. 먼저 `/goal {goal_id} budget <USD>`로 정하세요",
     "goal_budget_ledger_invalid": "예산 장부를 읽을 수 없어(없음이 아닌 손상·읽기 불가) 처리하지 않았습니다. 자동으로 고치지 않습니다 · Owner 판단 필요",
-    "goal_budget_ledger_write_failed": "예산 장부에 기록하지 못해 처리하지 않았습니다(승인이면 task를 하나도 만들지 않았습니다)",
+    # task-0243 repair 3: a line whose write could not be confirmed may still be in the ledger.
+    "goal_budget_ledger_write_failed": ("예산 장부 기록을 확인하지 못했습니다. 줄이 써졌을 수 있습니다. `/goal {goal_id} status`로 "
+                                        "예산과 승인 기록을 확인하세요(승인이면 task를 하나도 만들지 않았습니다)"),
     "goal_budget_busy": "이 목표의 예산 장부를 다른 명령이 쓰는 중입니다. 끝난 뒤 다시 보내 주세요",
     "goal_budget_amount_invalid": "금액은 USD로 소수 둘째 자리까지 적습니다(예: `5`, `$5.00`, `12.5`)",
     "goal_budget_amount_out_of_range": "금액은 $0.01 이상 $100.00 이하입니다",

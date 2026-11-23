@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 15:59 UTC`
-- updated_at: `2026-11-23 18:32 UTC`
+- updated_at: `2026-11-23 19:22 UTC`
 - summary: `목표 예산 통제 1단계. 저장소 밖 목표별 append-only 예산 장부, Owner 전용 /goal <goal-id> budget <USD> 명령(처음 지정과 증액만, 정수 센트, $0.01~$100.00), 예산이 없거나 장부를 쓸 수 없으면 /goal <goal-id> approve 거절, approval_recorded 기록과 5개 항목 재사용 규칙, /goal <goal-id> status의 예산·승인 기록 상태 표시를 더한다. 실행 차단, Worker·Reviewer 호출, /go, /work, 사용량 기록 형식은 바꾸지 않는다.`
 - source_command: `Owner 지시: 목표 예산 1단계 task 등록안 승인 (Claude Code 세션)`
 
@@ -23,7 +23,7 @@
 | 항목 | 값 |
 | --- | --- |
 | baseline | `619401601518ebbd0c9f8f6d03840843266f9877` (구현 시작 시점 main HEAD, 등록 커밋. origin/main보다 1커밋 앞, 미push) |
-| budget | `retry_budget=1`, `repair_budget=1` (SOP §5 기본값으로 시작). 지금 `retry_count=1`, `repair_budget=2`(Owner 결정, A62), `repair_count=2` |
+| budget | `retry_budget=1`, `repair_budget=1` (SOP §5 기본값으로 시작). 지금 `retry_budget=2`(Owner 결정, A67), `retry_count=1`, `repair_budget=3`(Owner 결정, A67), `repair_count=3` |
 | 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0243-goal-budget`, 브랜치 `work/task-0243-goal-budget`. main 체크아웃은 그대로 둔다 |
 
 ## Owner 결정 (원문, 구현 범위 승인)
@@ -65,6 +65,18 @@ main 체크아웃에서 baseline에 worktree와 브랜치를 만들고, worktree
 ```
 
 질문 바로 앞의 보고는 candidate `849b5ec`의 Reviewer minor 지적 2건(구현 절 Manager 해석이 범위안 C에 없는 문장을 인용함, 등록 설계와 다른 동작 세 가지(빈 장부 파일을 예산 없음으로 봄, approve의 잠금 전 첫 읽기, 팀장 비용 제외 문구를 사용량 줄이 아닌 예산 줄에 둠)에 Owner 수용 기록이 없음)을 알리고, 수용하면 repair 1회로 기록만 고치며 코드는 바꾸지 않는다고 제안했다.
+
+## Owner 결정 (원문, repair·retry 예산 재증액)
+
+```text
+[Manager 질문]
+repair·retry 예산을 1회씩 늘려 이 응답 문구를 고칠까요?
+
+[Owner 답]
+예산 늘려 고쳐
+```
+
+질문 바로 앞의 보고는 repair 2 candidate `f9c0c11`의 Reviewer minor 지적 1건(장부 쓰기를 확인하지 못한 응답 `goal_budget_ledger_write_failed`가 '기록하지 못해 처리하지 않았습니다'라고만 해, fsync 단계에서 실패해 줄이 이미 써진 경우 budget 증액이 반영됐는데도 처리되지 않았다고 알림)과 그 리뷰가 Reviewer 명령 규칙 위반 3건으로 무효이며 repair(2/2)·retry(1/1) 예산이 모두 소진됐음을 알리고, 예산을 1회씩 늘리면 그 응답 문구와 smoke 검사를 고치며 동작은 바꾸지 않는다고 제안했다.
 
 ## Owner 결정 (원문, repair 예산 증액)
 
@@ -289,6 +301,11 @@ task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구�
 | A61 | Owner 결정 (원문, repair 예산 증액) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
 | A62 | Owner 결정 (원문, repair 예산 증액) | "예산 늘려 고쳐" | `repair_budget`을 2로 늘린다 |
 | A63 | Owner 결정 (원문, repair 예산 증액) | "질문 바로 앞의 보고는 repair 1 candidate `29cc65e`의 Reviewer minor 지적 1건(Manager 요약 A2 행이 승인된 범위에서 '완료 조건'을 빠뜨림)과 repair 예산(1회) 소진을 알리고, 예산을 늘리면 A2 행만 고치고 이 결정을 기록하며 코드는 바꾸지 않는다고 제안했다." | repair 2는 A2 행과 이 결정의 기록(이 블록, A59~A63, Reviewer 절, Repair 2 절, 기준선 budget 행, updated_at)만 바꿨다. 코드, smoke, SOP는 바꾸지 않았다 |
+| A64 | Owner 결정 (원문, repair·retry 예산 재증액) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A65 | Owner 결정 (원문, repair·retry 예산 재증액) | "repair·retry 예산을 1회씩 늘려 이 응답 문구를 고칠까요?" | A67 답의 질문. 대상은 repair 2 candidate의 Reviewer 지적(장부 쓰기 확인 실패 응답 문구) |
+| A66 | Owner 결정 (원문, repair·retry 예산 재증액) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A67 | Owner 결정 (원문, repair·retry 예산 재증액) | "예산 늘려 고쳐" | `repair_budget`을 3으로, `retry_budget`을 2로 늘린다 |
+| A68 | Owner 결정 (원문, repair·retry 예산 재증액) | "질문 바로 앞의 보고는 repair 2 candidate `f9c0c11`의 Reviewer minor 지적 1건(장부 쓰기를 확인하지 못한 응답 `goal_budget_ledger_write_failed`가 '기록하지 못해 처리하지 않았습니다'라고만 해, fsync 단계에서 실패해 줄이 이미 써진 경우 budget 증액이 반영됐는데도 처리되지 않았다고 알림)과 그 리뷰가 Reviewer 명령 규칙 위반 3건으로 무효이며 repair(2/2)·retry(1/1) 예산이 모두 소진됐음을 알리고, 예산을 1회씩 늘리면 그 응답 문구와 smoke 검사를 고치며 동작은 바꾸지 않는다고 제안했다." | repair 3은 `goal_budget_ledger_write_failed`의 응답 문구(줄이 써졌을 수 있음, status로 확인, 승인이면 task 없음), SOP 목표 예산 문단의 같은 내용 한 구절, smoke 검사 하나 보강과 새 검사 하나(확인 못 한 증액이 써졌을 수 있다는 응답과 그 뒤 같은 금액 재시도는 `goal_budget_not_increased`), 그리고 이 기록만 바꿨다. 장부 쓰기와 approve·budget의 동작은 바꾸지 않았다 |
 
 ## 범위 (A4의 범위 승인으로 확정)
 
@@ -374,3 +391,18 @@ FINDINGS(minor 2). Reviewer의 self_deviations 1건(`git grep`에 여러 패턴�
 - 이 기록: A2 행에 완료 조건을 더하고(Owner 최종 승인, DONE, main 반영은 A12대로 보고 뒤 Owner가 정함), repair 예산 증액 블록과 A59~A63을 더하고, 기준선 budget 행을 지금 값으로 고쳤다.
 - 코드, smoke, SOP는 바꾸지 않았다. `repair_budget=2`(Owner 결정), `repair_count=2`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
 - repair 뒤 preflight `--require-quotes` PASS. 코드 변경이 없어 Worker smoke는 다시 돌리지 않았고 QA에서 돈다.
+
+## Reviewer (candidate `f9c0c1187c8a9c3e4e28ba8a0494b07a8e07a87b`)
+
+FINDINGS(minor 1). Reviewer의 self_deviations 3건(`git grep`에 패턴을 `|`로 묶음 2건, 허용 형식의 출력이 너무 커 저장 파일로 넘어감 1건)이 있어 이 리뷰는 무효로 본다. 지적은 실제 문제라 repair 3에서 고쳤다.
+
+1. `goal_budget_ledger_write_failed`의 응답이 "예산 장부에 기록하지 못해 처리하지 않았습니다"였지만, `LedgerLock.append`는 `os.write` 뒤 fsync에서 실패해도 이 사유를 돌려주므로 줄이 이미 장부에 있을 수 있다. budget 증액이면 Owner는 처리되지 않았다고 듣지만 장부에는 새 총액이 있고, 다시 보내면 `goal_budget_not_increased`가 된다. 처리: repair·retry 예산이 소진되어 Owner에게 물었고 Owner가 "예산 늘려 고쳐"로 답했다(위 repair·retry 예산 재증액 블록, A64~A68). repair 3에서 고쳤다.
+
+## Repair 3
+
+- `bot_minimal.py`: `goal_budget_ledger_write_failed`의 응답을 "예산 장부 기록을 확인하지 못했습니다. 줄이 써졌을 수 있습니다. `/goal <goal-id> status`로 예산과 승인 기록을 확인하세요(승인이면 task를 하나도 만들지 않았습니다)"로 바꿨다. 동작은 그대로다.
+- SOP 목표 예산 문단: 확인하지 못한 쓰기는 줄이 이미 써졌을 수 있어 응답이 status 확인을 안내한다는 구절을 더했다.
+- smoke: 확인 못 한 승인 기록 검사에 새 문구 확인을 더하고, 새 검사 "a raise that cannot be confirmed tells the Owner it may have landed and how to check"(fsync 실패한 증액의 응답, 장부의 새 총액, 같은 금액 재시도는 `goal_budget_not_increased`)를 더했다.
+- 이 기록: repair·retry 예산 재증액 블록과 A64~A68, 기준선 budget 행, Reviewer 절, 이 절, updated_at.
+- `repair_budget=3`, `repair_count=3`, `retry_budget=2`(Owner 결정), `retry_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+- repair 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0, Worker smoke `total=924 failed=0`(새 검사 1개, 같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로, 임시 폴더는 지움), preflight `--require-quotes` PASS.
