@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 04:43 UTC`
-- updated_at: `2026-11-23 11:39 UTC`
+- updated_at: `2026-11-23 11:43 UTC`
 - summary: `목표에 쓴 AI 사용량을 한곳에서 볼 수 없었다. Worker·Reviewer 사용량 줄에 goal_id를 더하고 팀장 /goal·/work 호출과 시간 초과 호출도 같은 사용량 기록에 남기며, /goal <goal-id> status가 목표 합계와 단계별·task별 사용량(API 환산 추정)을 보인다. 예산, 실행 차단, 승인 정책 변경은 없다.`
 - source_command: `Owner 지시: 로드맵 3단계 중 1~2단계(사용량 기록 통합·목표별 조회) 제안 범위로 진행 (Claude Code 세션)`
 
@@ -40,6 +40,18 @@ repair 예산을 1회 늘려 문서만 고칠까요?
 ```
 
 질문 바로 앞의 보고는 repair 1 candidate의 Reviewer minor 지적 1건(SOP와 task 기록이 recheck 줄에 goal id가 없다고 적었지만 실제로는 recheck도 지시 묶음을 넘겨 goal id가 붙음)과 repair 예산(1회) 소진을 알리고, SOP 한 문장과 task 기록 두 줄만 고치며 코드는 바꾸지 않는다고 제안했다.
+
+## Owner 결정 (원문, repair 예산 재증액)
+
+```text
+[Manager 질문]
+예산을 1회 더 늘려 요약 행(A23)만 더할까요?
+
+[Owner 답]
+한 번 더 늘려
+```
+
+질문 바로 앞의 보고는 repair 2 candidate의 Reviewer minor 지적 1건(repair 예산 증액 블록의 맥락 문장을 인용한 Manager 요약 행이 없음)과 repair 예산(2회) 소진을 알리고, task 기록에 그 요약 행(A23) 하나와 이 결정의 기록만 더하며 코드와 SOP는 바꾸지 않는다고 제안했다.
 
 ## 조사 (baseline 기준)
 
@@ -117,6 +129,12 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 | A20 | Owner 결정 (원문, repair 예산 증액) | "repair 예산을 1회 늘려 문서만 고칠까요?" | A22 답의 질문. 대상은 repair 1 candidate의 Reviewer 지적(recheck 줄의 goal id) |
 | A21 | Owner 결정 (원문, repair 예산 증액) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
 | A22 | Owner 결정 (원문, repair 예산 증액) | "예산 늘려 고쳐" | `repair_budget`을 2로 늘린다. repair 2는 SOP 한 문장과 task 기록만 고치고 코드는 바꾸지 않는다 |
+| A23 | Owner 결정 (원문, repair 예산 증액) | "질문 바로 앞의 보고는 repair 1 candidate의 Reviewer minor 지적 1건(SOP와 task 기록이 recheck 줄에 goal id가 없다고 적었지만 실제로는 recheck도 지시 묶음을 넘겨 goal id가 붙음)과 repair 예산(1회) 소진을 알리고, SOP 한 문장과 task 기록 두 줄만 고치며 코드는 바꾸지 않는다고 제안했다." | repair 2는 SOP 목표 사용량 문단의 한 문장과 task 기록의 두 줄(조사 절, 구현 절 Manager 해석)만 고쳤고 코드와 smoke는 바꾸지 않았다. 그 밖에 기록 관리 내용(이 결정 블록, A19~A22, Reviewer 절, Repair 2 절, updated_at)을 더했다 |
+| A24 | Owner 결정 (원문, repair 예산 재증액) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A25 | Owner 결정 (원문, repair 예산 재증액) | "예산을 1회 더 늘려 요약 행(A23)만 더할까요?" | A27 답의 질문. 대상은 repair 2 candidate의 Reviewer 지적(예산 증액 블록 맥락 문장의 인용 행 누락) |
+| A26 | Owner 결정 (원문, repair 예산 재증액) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A27 | Owner 결정 (원문, repair 예산 재증액) | "한 번 더 늘려" | `repair_budget`을 3으로 늘린다 |
+| A28 | Owner 결정 (원문, repair 예산 재증액) | "질문 바로 앞의 보고는 repair 2 candidate의 Reviewer minor 지적 1건(repair 예산 증액 블록의 맥락 문장을 인용한 Manager 요약 행이 없음)과 repair 예산(2회) 소진을 알리고, task 기록에 그 요약 행(A23) 하나와 이 결정의 기록만 더하며 코드와 SOP는 바꾸지 않는다고 제안했다." | repair 3은 task 기록만 고쳤다: A23 행과 이 결정의 기록(이 블록, A24~A28, Reviewer 절, Repair 3 절, updated_at). 코드, smoke, SOP는 바꾸지 않았다 |
 
 ## Self-review
 
@@ -155,3 +173,15 @@ FINDINGS(minor 1):
 - 이 기록: 조사 절과 구현 절 Manager 해석의 같은 서술을 고쳤다. Self-review 절 3번은 그때 한 일의 기록이라 그대로 두었다.
 - 코드와 smoke는 바꾸지 않았다. `repair_budget=2`(Owner 결정), `repair_count=2`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
 - repair 뒤 SOP validator PASS, preflight `--require-quotes` PASS. 코드 변경이 없어 Worker smoke는 다시 돌리지 않았고 QA에서 돈다.
+
+## Reviewer (candidate `f82e40a0157bca3e6efe071a1ec782ec155a05da`)
+
+FINDINGS(minor 1):
+
+1. Manager 요약에 repair 예산 증액 블록의 맥락 문장("질문 바로 앞의 보고는 … 코드는 바꾸지 않는다고 제안했다.")을 인용한 행이 없었다. repair 2 자체는 그 범위와 맞는다고 했다. 처리: repair 예산이 다시 소진되어 Owner에게 물었고 Owner가 "한 번 더 늘려"로 답했다(위 repair 예산 재증액 블록, A24~A28). repair 3에서 고쳤다.
+
+## Repair 3
+
+- 이 기록: Manager 요약에 A23(예산 증액 블록의 맥락 문장)을 더하고, 재증액 결정 블록과 A24~A28을 더했다.
+- 코드, smoke, SOP는 바꾸지 않았다. `repair_budget=3`(Owner 결정), `repair_count=3`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+- repair 뒤 preflight `--require-quotes` PASS. 코드 변경이 없어 Worker smoke는 다시 돌리지 않았고 QA에서 돈다.
