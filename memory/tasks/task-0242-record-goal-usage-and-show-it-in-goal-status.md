@@ -5,7 +5,7 @@
 - status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 04:43 UTC`
-- updated_at: `2026-11-23 12:22 UTC`
+- updated_at: `2026-11-23 13:31 UTC`
 - summary: `목표에 쓴 AI 사용량을 한곳에서 볼 수 없었다. Worker·Reviewer 사용량 줄에 goal_id를 더하고 팀장 /goal·/work 호출과 시간 초과 호출도 같은 사용량 기록에 남기며, /goal <goal-id> status가 목표 합계와 단계별·task별 사용량(API 환산 추정)을 보인다. 예산, 실행 차단, 승인 정책 변경은 없다.`
 - completion_evidence: `candidate 7c4cd0cd8a836d2e464be514e60910c92fc5e998 (repair 3): Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Radar, Studyroom and Research Council smoke, no-secrets, Worker smoke 874/0 with a temporary report folder and usage log); Owner final approval`
 - source_command: `Owner 지시: 로드맵 3단계 중 1~2단계(사용량 기록 통합·목표별 조회) 제안 범위로 진행 (Claude Code 세션)`
@@ -220,3 +220,14 @@ history 한 줄은 승인 범위에 없어 넣지 않았다.
 ## Complete
 
 Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan-history.md`는 바꾸지 않았다. push와 봇 재시작은 하지 않는다.
+
+## 실사용 확인 (실제 봇, 2026-11-23)
+
+Owner의 "봇 재시작해" 지시로, 진행 중인 Worker가 없음을 확인한 뒤 감시 스크립트(`scripts/discord_bot_service.ps1 -Run`)는 그대로 두고 봇 프로세스만 끝냈다. 감시 스크립트가 10초 뒤 main 체크아웃에서 봇(`bot_minimal.py`, PID 39980)을 `2026-11-23 12:44:39 UTC`에 다시 띄웠고, 그 시점 main HEAD는 이 task의 DONE checkpoint `161dbc0db67c6f2bda65ff17c6a45815a0746f34`이다. 봇은 Discord에 다시 연결했고 시작 점검은 `worker_running=False stalled=0 orphaned=0 other_doing=0`이었다. `jarvis.bat`는 쓰지 않았다.
+
+- 명령: Owner가 Discord에서 `/goal goal-20261121-041038-712 status`를 보냈다(task-0240 실사용 확인에서 만든 dry-run 목표, 승인하지 않음, task-0242 전에 세운 계획).
+- Discord 메시지(Owner가 붙여 준 원문): task-0241 실사용 확인과 같은 머리줄, 목표, "승인: 승인 전", 하위 작업 2개(T1 `[needs_owner]` → task 없음, T2 `[forbidden]` → task 없음) 다음에 "사용량(API 환산 추정): 합계 $0.21 · 팀장 1회 $0.21" 줄이 붙었고, 다음 명령 줄과 읽기만 했다는 마지막 줄은 그대로였다.
+- 대조: 실제 사용량 기록(24줄)에는 이 goal id의 줄이 없고, 계획 파일의 `usage`는 `stage=lead_goal`, `cost_usd=0.2091312`다. 기록에 팀장 계획 줄이 없을 때 계획 파일의 비용을 쓰는 규칙(A13)대로 팀장 1회 $0.21이 보였다. 연결된 task가 없어 행 끝 사용액은 없다.
+- 실행 뒤 계획 파일은 5319바이트, 수정 시각 `2026-11-21 13:11:17 +0900` 그대로이고, 실제 사용량 기록은 24줄, reports 폴더는 140개 그대로이며 main 작업 트리도 그대로다(`jarvis.bat`만 untracked).
+- 확인한 것: 실제 봇에서 status가 task-0242 전에 세운 목표의 팀장 비용을 계획 파일에서 읽어 목표 사용량으로 보이고, 아무것도 쓰지 않는다.
+- 확인하지 못한 것: 실제 실행이 남기는 `goal_id`·`goal_task` 줄, `lead_goal`·`lead_work` 기록 줄, 시간 초과 줄, 연결된 task 행의 사용액과 '기록된 호출 없음', 비용 정보 없음·확인 불가 표시(실제 `/goal`·`/work`·목표 task 실행이 없었다. smoke와 self-check가 대신한다).
