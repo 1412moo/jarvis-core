@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 15:59 UTC`
-- updated_at: `2026-11-23 18:04 UTC`
+- updated_at: `2026-11-23 18:16 UTC`
 - summary: `목표 예산 통제 1단계. 저장소 밖 목표별 append-only 예산 장부, Owner 전용 /goal <goal-id> budget <USD> 명령(처음 지정과 증액만, 정수 센트, $0.01~$100.00), 예산이 없거나 장부를 쓸 수 없으면 /goal <goal-id> approve 거절, approval_recorded 기록과 5개 항목 재사용 규칙, /goal <goal-id> status의 예산·승인 기록 상태 표시를 더한다. 실행 차단, Worker·Reviewer 호출, /go, /work, 사용량 기록 형식은 바꾸지 않는다.`
 - source_command: `Owner 지시: 목표 예산 1단계 task 등록안 승인 (Claude Code 세션)`
 
@@ -53,6 +53,18 @@ DONE 처리와 최종 반영은 결과 보고 후 별도로 결정하겠습니�
 ## Start
 
 main 체크아웃에서 baseline에 worktree와 브랜치를 만들고, worktree에서 Console 모듈의 Start Preview(`preview_task_transition`, TODO → DOING, 실행 없음)를 확인한 뒤 `START TASK`로 Confirm(`confirm_task_transition`)했다. 서버는 띄우지 않았다. 그 뒤 summary에서 등록 단계 문장을 빼고 본문을 적었다.
+
+## Owner 결정 (원문, 설계 차이 수용)
+
+```text
+[Manager 질문]
+설계와 다른 동작 3가지를 수용하고 repair 1회로 기록을 고칠까요?
+
+[Owner 답]
+수용, repair 진행
+```
+
+질문 바로 앞의 보고는 candidate `849b5ec`의 Reviewer minor 지적 2건(구현 절 Manager 해석이 범위안 C에 없는 문장을 인용함, 등록 설계와 다른 동작 세 가지(빈 장부 파일을 예산 없음으로 봄, approve의 잠금 전 첫 읽기, 팀장 비용 제외 문구를 사용량 줄이 아닌 예산 줄에 둠)에 Owner 수용 기록이 없음)을 알리고, 수용하면 repair 1회로 기록만 고치며 코드는 바꾸지 않는다고 제안했다.
 
 ## Owner 결정 (원문, task 등록 승인)
 
@@ -180,9 +192,9 @@ task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구�
   - 새 `goal_budget_flow`: 아래 Implementer 검증의 항목.
 - SOP §10.1: 목표 계획 승인 문단의 "잠금" 문장을 "Worker 잠금"과 예산 장부 잠금으로, 목표 진행 상황 문단의 읽는 범위와 보이는 내용에 예산 장부와 승인 기록 상태를 더하고, 목표 사용량 문단 다음에 "목표 예산(task-0243, 1단계)" 문단을 더했다.
 - Manager 해석
-  - 빈 장부 파일은 `missing`으로 본다. 정상 쓰기는 항상 줄 하나를 통째로 붙이므로 0바이트 파일은 첫 쓰기가 첫 바이트 전에 실패한 경우뿐이고, 어느 쪽이든 예산이 없다(승인 거절). `corrupt`로 보면 그 목표는 복구 작업 없이는 예산을 정할 수 없게 된다.
+  - 빈 장부 파일은 `missing`으로 본다(범위안 A의 "첫 줄이 `budget_set`이 아님" 손상 규칙과 다름). 정상 쓰기는 항상 줄 하나를 통째로 붙이므로 0바이트 파일은 첫 쓰기가 첫 바이트 전에 실패한 경우뿐이고, 어느 쪽이든 예산이 없다(승인 거절). `corrupt`로 보면 그 목표는 복구 작업 없이는 예산을 정할 수 없게 된다.
   - status의 recorded_only 판정에서 "같은 조건"은 예산, 계획 hash, 판정 버전으로만 본다. 만들 하위 작업과 경고는 approve의 초안 검사까지 해야 알 수 있어 status에서는 판정하지 않고, 실제 재승인은 다섯 항목 모두로 판정한다.
-  - 범위안 C는 "장부 잠금(approve 끝까지 유지) → 장부 검사" 순서였지만, 코드는 잠금 없이 장부를 먼저 읽어 없음·손상이면 거절하고, 그 다음 잠금을 잡아 잠근 채로 연결 task와 장부를 다시 확인한다. 예산이 없는 목표의 거절이 예산 폴더와 잠금 파일도 만들지 않게 하려는 것이다(범위안 C의 "거절하면 아무것도 쓰지 않는다"와 smoke "a goal without a budget is not approved and nothing is written"). 잠금은 다시 확인한 때부터 마지막 task까지 유지한다.
+  - 범위안 C는 "장부 잠금(approve 끝까지 유지) → 장부 검사" 순서였지만, 코드는 잠금 없이 장부를 먼저 읽어 없음·손상이면 거절하고, 그 다음 잠금을 잡아 잠근 채로 연결 task와 장부를 다시 확인한다. 예산이 없는 목표의 거절이 예산 폴더와 잠금 파일도 만들지 않게 하려는 것이다(Manager 판단이다. 범위안 C에는 이 이유를 적은 문장이 없다. 확인은 smoke "a goal without a budget is not approved and nothing is written". repair 1에서 바로잡음). 잠금은 다시 확인한 때부터 마지막 task까지 유지한다.
   - 범위안 F는 "팀장 비용 뒤 \"(예산 제외)\""였지만, 기존 사용량 줄(task-0242)과 그 self-check 정확 문자열 검사를 바꾸지 않으려고 사용량 줄은 그대로 두고 "팀장 계획 비용은 예산에서 제외"를 예산 줄에 적었다. 장부 상태와 관계없이 예산 줄(정상, 없음, 예산 기능 전 승인, 장부 손상)마다 이 문구를 붙인다(self-review 2).
   - `goal_budget.py`는 기존 `claude_worker`의 프로세스 잠금 함수와 저장소 밖 검사를 그대로 쓴다. 2단계에서 `claude_worker`가 이 모듈을 쓰게 되면 import 방향은 그때 정한다.
 
@@ -206,7 +218,7 @@ task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구�
 | A2 | Owner 결정 (원문, 구현 범위 승인) | "task-0243 구현을 이 범위로 시작할까요?" | A4 답의 질문. 범위는 이 기록의 범위안 A~G, owned·deny 행, 예상 변경 파일, 테스트 항목 |
 | A3 | Owner 결정 (원문, 구현 범위 승인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
 | A4 | Owner 결정 (원문, 구현 범위 승인) | "범위 승인, 진행해." | 구현 승인. 조건은 A5~A12 |
-| A5 | Owner 결정 (원문, 구현 범위 승인) | "task-0243에 등록된 A~G 설계와 승인된 변경 파일 및 테스트 범위 안에서만 구현해 주세요." | 변경 파일은 owned 행의 다섯(새 `goal_budget.py`, `bot_minimal.py`, `run_smoke_tests.py`, SOP §10.1, 이 기록)뿐이다. Discord self-check suite는 `bot_minimal.py` 안에 있다(예상 변경 파일 절의 단서). A~G와 다른 해석은 구현 절 Manager 해석 다섯 줄이다(빈 파일, recorded_only 판정, 잠금 전 첫 읽기, "(예산 제외)" 위치, 모듈 import) |
+| A5 | Owner 결정 (원문, 구현 범위 승인) | "task-0243에 등록된 A~G 설계와 승인된 변경 파일 및 테스트 범위 안에서만 구현해 주세요." | 변경 파일은 owned 행의 다섯(새 `goal_budget.py`, `bot_minimal.py`, `run_smoke_tests.py`, SOP §10.1, 이 기록)뿐이다. Discord self-check suite는 `bot_minimal.py` 안에 있다(예상 변경 파일 절의 단서). A~G와 다른 해석은 구현 절 Manager 해석 다섯 줄이다(빈 파일, recorded_only 판정, 잠금 전 첫 읽기, "(예산 제외)" 위치, 모듈 import). 이 중 등록 설계와 동작이 다른 세 가지(빈 파일, 잠금 전 첫 읽기, "(예산 제외)" 위치)는 A54~A58의 Owner 수용으로 정했다 |
 | A6 | Owner 결정 (원문, 구현 범위 승인) | "기존에 확정한 정책과 예외 처리 규칙을 그대로 지켜 주세요." | A15~A53의 1단계 해당 조건을 지켰다(각 행). 2단계 이후 조건(A21~A23, A25, A28의 실행 쪽)은 이 단계에 구현하지 않았다 |
 | A7 | Owner 결정 (원문, 구현 범위 승인) | "구현 후 테스트, self-review, Reviewer, QA까지 진행하고 결과를 보고해 주세요." | 아래 Implementer 검증, Self-review, Reviewer, QA 절의 순서로 진행한다 |
 | A8 | Owner 결정 (원문, 구현 범위 승인) | "다음 사항은 별도 승인 전까지 금지합니다." | A9~A11과 원문의 "봇 재시작", "push" 줄. 모두 하지 않았다 |
@@ -255,6 +267,11 @@ task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구�
 | A51 | Owner 결정 (원문, 목표 예산 정책) | "기존에 확정한 대로 Owner가 판단하도록 유지해 주세요." | status가 전체 하위 작업, 생성됨, 생성되지 않음과 "일부 생성 · Owner 판단 필요"를 따로 보이고 다음 명령을 보이지 않는다. smoke "status tells the whole record, the made task, the missing ones and that the Owner decides" |
 | A52 | Owner 결정 (원문, 목표 예산 정책) | "task 등록 승인과 실제 구현 승인은 별개입니다." | 구현은 A4의 범위 승인 뒤에 시작했다 |
 | A53 | Owner 결정 (원문, 목표 예산 정책) | "이후에도 구현은 별도의 범위 승인 후에 진행합니다." | 2~4단계는 각각 별도 범위 승인을 받는다 |
+| A54 | Owner 결정 (원문, 설계 차이 수용) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A55 | Owner 결정 (원문, 설계 차이 수용) | "설계와 다른 동작 3가지를 수용하고 repair 1회로 기록을 고칠까요?" | A57 답의 질문. 세 가지는 구현 절 Manager 해석의 빈 파일, 잠금 전 첫 읽기, "(예산 제외)" 위치 |
+| A56 | Owner 결정 (원문, 설계 차이 수용) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A57 | Owner 결정 (원문, 설계 차이 수용) | "수용, repair 진행" | 세 가지 동작을 그대로 둔다. repair 1(`repair_count=1`, `repair_budget=1`)은 이 기록만 고친다 |
+| A58 | Owner 결정 (원문, 설계 차이 수용) | "질문 바로 앞의 보고는 candidate `849b5ec`의 Reviewer minor 지적 2건(구현 절 Manager 해석이 범위안 C에 없는 문장을 인용함, 등록 설계와 다른 동작 세 가지(빈 장부 파일을 예산 없음으로 봄, approve의 잠금 전 첫 읽기, 팀장 비용 제외 문구를 사용량 줄이 아닌 예산 줄에 둠)에 Owner 수용 기록이 없음)을 알리고, 수용하면 repair 1회로 기록만 고치며 코드는 바꾸지 않는다고 제안했다." | repair 1은 이 결정 블록, A5 행, 구현 절 Manager 해석 두 줄(빈 파일, 잠금 전 첫 읽기의 근거), A54~A58, Reviewer 절, Repair 1 절, updated_at만 바꿨다. 코드, smoke, SOP는 바꾸지 않았다 |
 
 ## 범위 (A4의 범위 승인으로 확정)
 
@@ -315,3 +332,16 @@ Owner가 worktree에서 `/jarvis-self-review task-0243-goal-budget-ledger-and-ap
 4. (minor) SOP 목표 예산 문단이 형식에서 벗어나면 모두 손상이라 했지만 코드는 빈 파일을 예산 없음으로 본다. 고침: SOP 문단에 빈 파일은 예산 없음으로 보고 처음 예산을 받는다는 구절을 더했다.
 
 고친 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0, `git diff --check` 통과, Worker smoke `total=923 failed=0`(같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로, 임시 폴더는 지움), preflight `--require-quotes` PASS였다.
+
+## Reviewer (candidate `849b5ec21e3ded8ceb0a26815ce8a979904615d4`)
+
+FINDINGS(minor 2). Reviewer의 self_deviations 1건(`git grep`에 여러 패턴을 정규식 `|`로 묶음)이 있어 이 리뷰는 무효로 본다. 지적은 repair 1에서 고쳤고 새 candidate에 Reviewer를 다시 한다(같은 candidate의 재시도는 하지 않음, `retry_count=0`).
+
+1. 구현 절 Manager 해석이 잠금 전 첫 읽기의 근거로 범위안 C에 "거절하면 아무것도 쓰지 않는다"가 있다고 적었지만, 범위안 C에는 그 문장이 없다. 처리: 근거를 Manager 판단으로 고쳤다.
+2. 등록 설계와 동작이 다른 세 가지(빈 장부 파일을 `missing`으로 봄, approve의 잠금 전 첫 읽기, "(예산 제외)" 위치)가 Manager 해석으로만 있고 Owner 수용 기록이 없었다. 처리: Owner에게 물었고 Owner가 "수용, repair 진행"으로 답했다(위 설계 차이 수용 블록, A54~A58).
+
+## Repair 1
+
+- 이 기록: 설계 차이 수용 결정 블록과 A54~A58을 더하고, A5 행과 구현 절 Manager 해석 두 줄(빈 파일이 범위안 A와 다르다는 것, 잠금 전 첫 읽기의 근거)을 고쳤다.
+- 코드, smoke, SOP는 바꾸지 않았다. `repair_budget=1`, `repair_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+- repair 뒤 preflight `--require-quotes` PASS. 코드 변경이 없어 Worker smoke는 다시 돌리지 않았고 QA에서 돈다.
