@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 04:43 UTC`
-- updated_at: `2026-11-23 10:12 UTC`
+- updated_at: `2026-11-23 11:39 UTC`
 - summary: `목표에 쓴 AI 사용량을 한곳에서 볼 수 없었다. Worker·Reviewer 사용량 줄에 goal_id를 더하고 팀장 /goal·/work 호출과 시간 초과 호출도 같은 사용량 기록에 남기며, /goal <goal-id> status가 목표 합계와 단계별·task별 사용량(API 환산 추정)을 보인다. 예산, 실행 차단, 승인 정책 변경은 없다.`
 - source_command: `Owner 지시: 로드맵 3단계 중 1~2단계(사용량 기록 통합·목표별 조회) 제안 범위로 진행 (Claude Code 세션)`
 
@@ -29,12 +29,24 @@
 
 질문 바로 앞의 보고는 로드맵 3단계(목표별 사용량 상한) 중 1~2단계로 사용량 기록 통합과 목표별 사용량 조회를 제안했다. 그 범위는 Owner가 붙여 준 판단(팀장 `/goal` 계획 비용·실패한 계획 비용·Worker·Reviewer 비용 포함, `/work` 비용은 기록하되 목표 예산에는 넣지 않음, 기존 로그와 하위 호환, 실행 동작과 승인 정책은 바꾸지 않음)을 받아 정리한 것이다. 목표에서 만든 task의 Worker·Reviewer 실행은 `agent-usage.jsonl` 한 줄에 `goal_id`와 `goal_task`를 더한다. 팀장 `/goal` 계획 호출(실패한 계획 포함)은 같은 로그에 `stage=lead_goal`과 goal id로 남기고, 계획 파일의 `usage`는 그대로 둔다. 팀장 `/work` 계획 호출은 `stage=lead_work`와 만든 task id로 기록하되 목표 합계에는 넣지 않는다. Worker·Reviewer가 시간 초과로 끝나면 `cost_usd=null`, `is_error=true`, 사유 `timeout`으로 한 줄 남긴다. 기존 줄과 필드 순서는 그대로 두고 새 필드는 선택 필드로만 더한다. `/goal <id> status`는 목표 합계와 팀장·Worker·Reviewer별 호출 수와 비용, 하위 작업 행마다 그 task의 사용액을 보인다. 한 줄은 한 번만 세고, goal_id가 있는 줄은 그대로, 없는 예전 줄은 task 기록의 goal_id로 이으며, 로그에 lead_goal 줄이 없을 때만 계획 파일의 팀장 비용을 쓴다. 비용 정보가 없으면 0으로 세지 않고 '비용 정보 없음 n건'으로 따로 보이며, 로그가 없거나 읽을 수 없으면 '사용량 확인 불가'로 보인다. 실패한 계획의 status 거절 사유는 그대로 두고 팀장 사용액 한 줄만 함께 보인다. 실행 차단, 예산 설정, 승인 정책, Policy Gate 판정, `/go` 동작, Console은 바꾸지 않고, 기존 smoke·self-check 검사는 그대로 두고 검사만 더하며, push, 봇 재시작, `jarvis.bat`는 하지 않는다. 예상 변경 파일은 `orchestrator/worker/claude_worker.py`, `orchestrator/worker/claude_lead.py`, `adapters/discord/bot_minimal.py`, `orchestrator/worker/run_smoke_tests.py`, SOP §10.1의 사용량 관련 문단, task 기록이다. `claude_worker.py`와 `bot_minimal.py`가 안전 핵심 경로라서 수동 SOP로 진행하고, 3~5단계(예산 설정, 실행 전 차단, 실행 중 차단)는 별도 task로 남긴다.
 
+## Owner 결정 (원문, repair 예산 증액)
+
+```text
+[Manager 질문]
+repair 예산을 1회 늘려 문서만 고칠까요?
+
+[Owner 답]
+예산 늘려 고쳐
+```
+
+질문 바로 앞의 보고는 repair 1 candidate의 Reviewer minor 지적 1건(SOP와 task 기록이 recheck 줄에 goal id가 없다고 적었지만 실제로는 recheck도 지시 묶음을 넘겨 goal id가 붙음)과 repair 예산(1회) 소진을 알리고, SOP 한 문장과 task 기록 두 줄만 고치며 코드는 바꾸지 않는다고 제안했다.
+
 ## 조사 (baseline 기준)
 
 - `claude_worker._note_usage`는 run 안의 Worker·Reviewer 호출만 `agent-usage.jsonl`에 `task_id`와 함께 적었다. run 밖 호출(팀장)은 적지 않았다.
 - `claude_lead.run_goal_plan`의 사용량은 계획 파일의 `usage`에만 있었고, `run_lead`(`/work`)는 사용량을 돌려주지 않았다. `_consult`는 0이 아닌 종료와 시간 초과에서 사용량을 버렸다.
 - Worker·Reviewer 시간 초과는 `StageFailure`가 먼저 나서 `_note_usage`에 닿지 않아 아무 줄도 남지 않았다.
-- 목표 task의 실행에는 `_ACTIVE_GOAL_BRIEF`(goal_id, goal_task)가 있고, task 기록에는 `goal_id` 필드가 있다(task-0229). accept·recheck는 지시 묶음 없이 돈다.
+- 목표 task의 실행에는 `_ACTIVE_GOAL_BRIEF`(goal_id, goal_task)가 있고, task 기록에는 `goal_id` 필드가 있다(task-0229). accept는 지시 묶음 없이 돈다(recheck는 지시 묶음을 넘긴다, repair 2에서 바로잡음).
 - 실제 기록(읽기만 함): 2026-10-27~2026-11-20 24줄, 목표 `goal-20261114-051510-601`의 task-0231 $0.44, task-0232 $0.77, 계획 파일 팀장 $0.26.
 
 ## 범위
@@ -69,7 +81,7 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 - Manager 해석
   - 팀장 시간 초과와 0이 아닌 종료도 같은 규칙(비용을 알면 그 값, 시간 초과면 `null`과 `timeout`)으로 사용량 로그에 남긴다. 승인 문구의 "실패한 계획 포함"에 들어가는 팀장 호출이라 범위 안으로 보았다. 호출이 없던 `lead_busy`는 남기지 않는다. 계획 파일·실패 기록의 `usage`와 `/goal` 답장은 "계획 파일의 `usage`는 그대로 둔다"에 따라 바꾸지 않는다(self-review 1).
   - 시간 초과 줄은 로그에만 넣고 run의 사용량 목록에는 넣지 않았다. run 결과의 Discord 사용량 줄을 바꾸지 않기 위해서다(승인 문구의 "실행 동작 변경 없음"과 deny 행).
-  - accept·recheck 실행은 지시 묶음이 없어 그 줄에 goal id가 없다. 이 줄은 연결된 task로 목표에 들어간다(goal id 없는 줄의 규칙).
+  - accept 실행은 지시 묶음이 없어 그 줄에 goal id가 없다. 이 줄은 연결된 task로 목표에 들어간다(goal id 없는 줄의 규칙). recheck는 지시 묶음을 넘겨 그 줄에 goal id가 붙는다(repair 2).
 
 ## Implementer 검증 (작업 트리, candidate 전)
 
@@ -101,6 +113,10 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 | A16 | Owner 결정 (원문, 구현 승인) | "실행 차단, 예산 설정, 승인 정책, Policy Gate 판정, `/go` 동작, Console은 바꾸지 않고, 기존 smoke·self-check 검사는 그대로 두고 검사만 더하며, push, 봇 재시작, `jarvis.bat`는 하지 않는다." | 모두 지켰다. `policy_gate.py`, `/go`·approve 코드, Console은 바뀌지 않았다. `_lead_job_result`는 기존 본문을 옮긴 것이다 |
 | A17 | Owner 결정 (원문, 구현 승인) | "예상 변경 파일은 `orchestrator/worker/claude_worker.py`, `orchestrator/worker/claude_lead.py`, `adapters/discord/bot_minimal.py`, `orchestrator/worker/run_smoke_tests.py`, SOP §10.1의 사용량 관련 문단, task 기록이다." | 변경 파일은 이 여섯뿐이다. SOP는 목표 진행 상황 문단의 두 문장(읽는 범위·보이는 내용, 실패한 계획 거절의 사용량)과 새 목표 사용량 문단이다 |
 | A18 | Owner 결정 (원문, 구현 승인) | "`claude_worker.py`와 `bot_minimal.py`가 안전 핵심 경로라서 수동 SOP로 진행하고, 3~5단계(예산 설정, 실행 전 차단, 실행 중 차단)는 별도 task로 남긴다." | self-review → candidate → Reviewer → QA → Owner 최종 승인 순서로 진행한다. 3~5단계는 하지 않았다 |
+| A19 | Owner 결정 (원문, repair 예산 증액) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A20 | Owner 결정 (원문, repair 예산 증액) | "repair 예산을 1회 늘려 문서만 고칠까요?" | A22 답의 질문. 대상은 repair 1 candidate의 Reviewer 지적(recheck 줄의 goal id) |
+| A21 | Owner 결정 (원문, repair 예산 증액) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A22 | Owner 결정 (원문, repair 예산 증액) | "예산 늘려 고쳐" | `repair_budget`을 2로 늘린다. repair 2는 SOP 한 문장과 task 기록만 고치고 코드는 바꾸지 않는다 |
 
 ## Self-review
 
@@ -126,3 +142,16 @@ FINDINGS(minor 1):
 - `run_smoke_tests.py`: 검사 1개를 더했다("goal usage: a line whose task_id or goal_id is not text is counted as unreadable instead of raising"). 기존 검사는 바꾸지 않았다.
 - `repair_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
 - repair 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0, Worker smoke `total=874 failed=0`(같은 46자 임시 경로, 실제 reports 폴더 140개와 실제 사용량 기록 24줄 그대로, 임시 폴더는 지움).
+
+## Reviewer (candidate `a8bb5da8522e8d99a91738f9a1014dc7432f5f25`)
+
+FINDINGS(minor 1):
+
+1. SOP 목표 사용량 문단과 이 기록(조사 절, 구현 절 Manager 해석)이 accept·recheck 줄에 goal id가 없다고 적었다. 실제로는 `/go <task> recheck`가 목표의 지시 묶음을 넘기고 `recheck_candidate`가 `_ACTIVE_GOAL_BRIEF`를 세워 그 줄에 `goal_id`·`goal_task`가 붙는다. goal id가 없는 것은 accept뿐이다. 처리: repair 예산이 소진되어 Owner에게 물었고 Owner가 "예산 늘려 고쳐"로 답했다(위 repair 예산 증액 블록, A19~A22). repair 2에서 고쳤다.
+
+## Repair 2
+
+- SOP 목표 사용량 문단: "(accept·recheck 제외)"를 "(recheck 포함, accept 제외)"로, accept 줄만 연결된 task로 들어간다고 고쳤다.
+- 이 기록: 조사 절과 구현 절 Manager 해석의 같은 서술을 고쳤다. Self-review 절 3번은 그때 한 일의 기록이라 그대로 두었다.
+- 코드와 smoke는 바꾸지 않았다. `repair_budget=2`(Owner 결정), `repair_count=2`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+- repair 뒤 SOP validator PASS, preflight `--require-quotes` PASS. 코드 변경이 없어 Worker smoke는 다시 돌리지 않았고 QA에서 돈다.
