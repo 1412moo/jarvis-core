@@ -2,11 +2,12 @@
 
 - id: `task-0243-goal-budget-ledger-and-approve-check`
 - title: `Goal budget ledger with budget set, raise and approve check (goal budget stage 1)`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 15:59 UTC`
-- updated_at: `2026-11-23 19:22 UTC`
+- updated_at: `2026-11-23 19:44 UTC`
 - summary: `목표 예산 통제 1단계. 저장소 밖 목표별 append-only 예산 장부, Owner 전용 /goal <goal-id> budget <USD> 명령(처음 지정과 증액만, 정수 센트, $0.01~$100.00), 예산이 없거나 장부를 쓸 수 없으면 /goal <goal-id> approve 거절, approval_recorded 기록과 5개 항목 재사용 규칙, /goal <goal-id> status의 예산·승인 기록 상태 표시를 더한다. 실행 차단, Worker·Reviewer 호출, /go, /work, 사용량 기록 형식은 바꾸지 않는다.`
+- completion_evidence: `candidate c786b1e86e2cee5a75510d8de5f25b7af9219784 (repair 3): Reviewer PASS (no findings, no self_deviations); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Radar, Studyroom and Research Council smoke, no-secrets, Worker smoke 924/0 with temporary report, usage, goal budget and goal plan paths); Owner final approval`
 - source_command: `Owner 지시: 목표 예산 1단계 task 등록안 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -306,6 +307,10 @@ task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구�
 | A66 | Owner 결정 (원문, repair·retry 예산 재증액) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
 | A67 | Owner 결정 (원문, repair·retry 예산 재증액) | "예산 늘려 고쳐" | `repair_budget`을 3으로, `retry_budget`을 2로 늘린다 |
 | A68 | Owner 결정 (원문, repair·retry 예산 재증액) | "질문 바로 앞의 보고는 repair 2 candidate `f9c0c11`의 Reviewer minor 지적 1건(장부 쓰기를 확인하지 못한 응답 `goal_budget_ledger_write_failed`가 '기록하지 못해 처리하지 않았습니다'라고만 해, fsync 단계에서 실패해 줄이 이미 써진 경우 budget 증액이 반영됐는데도 처리되지 않았다고 알림)과 그 리뷰가 Reviewer 명령 규칙 위반 3건으로 무효이며 repair(2/2)·retry(1/1) 예산이 모두 소진됐음을 알리고, 예산을 1회씩 늘리면 그 응답 문구와 smoke 검사를 고치며 동작은 바꾸지 않는다고 제안했다." | repair 3은 `goal_budget_ledger_write_failed`의 응답 문구(줄이 써졌을 수 있음, status로 확인, 승인이면 task 없음), SOP 목표 예산 문단의 같은 내용 한 구절, smoke 검사 하나 보강과 새 검사 하나(확인 못 한 증액이 써졌을 수 있다는 응답과 그 뒤 같은 금액 재시도는 `goal_budget_not_increased`), 그리고 이 기록만 바꿨다. 장부 쓰기와 approve·budget의 동작은 바꾸지 않았다 |
+| A69 | Owner 결정 (원문, 최종 승인) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A70 | Owner 결정 (원문, 최종 승인) | "task-0243을 최종 승인할까요?" | A72 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A71 | Owner 결정 (원문, 최종 승인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A72 | Owner 결정 (원문, 최종 승인) | "승인" | 최종 승인(A12의 별도 결정). DONE 처리와 main ff-only 반영을 한다. history 한 줄, push, 봇 재시작은 포함하지 않는다 |
 
 ## 범위 (A4의 범위 승인으로 확정)
 
@@ -406,3 +411,33 @@ FINDINGS(minor 1). Reviewer의 self_deviations 3건(`git grep`에 패턴을 `|`�
 - 이 기록: repair·retry 예산 재증액 블록과 A64~A68, 기준선 budget 행, Reviewer 절, 이 절, updated_at.
 - `repair_budget=3`, `repair_count=3`, `retry_budget=2`(Owner 결정), `retry_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
 - repair 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0, Worker smoke `total=924 failed=0`(새 검사 1개, 같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로, 임시 폴더는 지움), preflight `--require-quotes` PASS.
+
+## Reviewer 결과 (candidate `c786b1e86e2cee5a75510d8de5f25b7af9219784`)
+
+verdict PASS, findings 없음, self_deviations 없음. 이 절부터는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다. Reviewer unverified(Worker smoke·self-check·SOP validator·preflight 실행 결과, 실제 운영 데이터 불변, 봇 재시작·push 없음)는 아래 QA에서 실행해 확인했다. Reviewer가 repair 3에서 바뀌지 않은 부분을 줄마다 다시 보지 않았다고 적은 항목은, 앞선 리뷰들이 같은 내용을 읽었고 그 뒤 바뀌지 않았다(repair 1·2는 기록만, repair 3은 응답 문구·SOP 한 구절·smoke·기록).
+
+## QA 결과 (candidate `c786b1e86e2cee5a75510d8de5f25b7af9219784`)
+
+- 저장소 밖 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 실행 전 작업 트리 깨끗(ignored 포함), baseline 대비 변경 파일 5개(owned 행 안), `jarvis.bat` 트리에 없음. QA worktree는 지웠다.
+- `git diff --check` 통과, 사전 점검 `--require-quotes` PASS, SOP validator PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, Research Council smoke rc=0, `check_no_secrets.py` PASS, Worker smoke `total=924 failed=0`.
+- Worker smoke는 `JARVIS_REPORT_DIR`, `JARVIS_USAGE_LOG`, `JARVIS_GOAL_BUDGET_DIR`, `JARVIS_GOAL_PLAN_DIR`를 임시 경로로 돌려 실행했다. 실제 reports 폴더 140개, 사용량 기록 24줄, 계획 파일 10개, 운영 예산 장부 폴더 없음이 실행 전후 같았고 임시 폴더는 지웠다.
+- 실행 뒤 QA worktree에 ignored `apps/research-council/artifacts/`(Research Council smoke 산출물)만 생겼고 worktree와 함께 지웠다.
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(SOP §10.1 변경이 candidate에 들어 있다).
+- 확인하지 못한 것: 실제 봇에서의 `/goal <goal-id> budget`, 예산 없는 approve 거절, status 예산 줄(봇 재시작 뒤 적용된다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0243을 최종 승인할까요?
+
+[Owner 답]
+승인
+```
+
+history 한 줄은 승인 범위에 없어 넣지 않았다.
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan-history.md`는 바꾸지 않았다. push와 봇 재시작은 하지 않는다.
