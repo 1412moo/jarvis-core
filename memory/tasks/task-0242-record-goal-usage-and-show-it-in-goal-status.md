@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 04:43 UTC`
-- updated_at: `2026-11-23 09:38 UTC`
+- updated_at: `2026-11-23 10:12 UTC`
 - summary: `목표에 쓴 AI 사용량을 한곳에서 볼 수 없었다. Worker·Reviewer 사용량 줄에 goal_id를 더하고 팀장 /goal·/work 호출과 시간 초과 호출도 같은 사용량 기록에 남기며, /goal <goal-id> status가 목표 합계와 단계별·task별 사용량(API 환산 추정)을 보인다. 예산, 실행 차단, 승인 정책 변경은 없다.`
 - source_command: `Owner 지시: 로드맵 3단계 중 1~2단계(사용량 기록 통합·목표별 조회) 제안 범위로 진행 (Claude Code 세션)`
 
@@ -113,3 +113,16 @@ Owner가 worktree에서 `/jarvis-self-review task-0242-record-goal-usage-and-sho
 5. (minor) 기록된 호출이 없는 연결 task 행에는 아무것도 붙지 않아 비용 0인지 누락인지 구분할 수 없었다. 고침: 사용량 기록을 읽었으면 그런 행에 '기록된 호출 없음'을 붙인다(읽지 못했으면 확인 불가 줄이 대신한다). A12 해석과 SOP에 적고 smoke 검사 1개를 더했다.
 
 고친 뒤 SOP validator PASS(negative_failures=0), Discord `--self-check-suite` rc=0(total 111), Worker smoke `total=873 failed=0`(새 검사 2개 더함, 같은 46자 임시 경로, 실제 reports 폴더 140개와 실제 사용량 기록 24줄 그대로, 임시 폴더는 지움), preflight `--require-quotes` PASS였다.
+
+## Reviewer (candidate `f76bd68a70d32ff0e444e806c73ed84c171e32ea`)
+
+FINDINGS(minor 1):
+
+1. `_goal_usage`가 사용량 기록 줄의 `task_id`를 형식 확인 없이 연결 task 집합에 넣어 보았다. JSON 객체이지만 `task_id`가 목록이나 객체인 줄(예: `{"task_id": [1]}`)이 있으면 TypeError로 `/goal <goal-id> status`가 실패해, 읽지 못한 줄은 경고로 보인다는 규칙(A14)과 어긋났다. 처리: repair 1에서 고쳤다.
+
+## Repair 1
+
+- `bot_minimal.py` `_goal_usage`: `goal_id`나 `task_id`가 문자열도 빈 값도 아닌 줄은 읽지 못한 줄로 세고 건너뛴다. 계획 파일에서 온 항목도 `task_id`가 문자열일 때만 task별로 센다.
+- `run_smoke_tests.py`: 검사 1개를 더했다("goal usage: a line whose task_id or goal_id is not text is counted as unreadable instead of raising"). 기존 검사는 바꾸지 않았다.
+- `repair_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+- repair 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0, Worker smoke `total=874 failed=0`(같은 46자 임시 경로, 실제 reports 폴더 140개와 실제 사용량 기록 24줄 그대로, 임시 폴더는 지움).

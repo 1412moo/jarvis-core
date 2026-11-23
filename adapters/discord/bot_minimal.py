@@ -2558,8 +2558,12 @@ def _goal_usage(goal_id: str, task_ids: set[str]) -> dict[str, Any]:
         if not isinstance(line, dict):
             bad_lines += 1
             continue
-        line_goal = line.get("goal_id")
-        if line_goal == goal_id or (not line_goal and line.get("task_id") in task_ids):
+        line_goal, line_task = line.get("goal_id"), line.get("task_id")
+        if not isinstance(line_goal, (str, type(None))) or not isinstance(line_task, (str, type(None))):
+            # task-0242 repair 1: a goal_id or task_id that is not text is an unreadable line, never an error.
+            bad_lines += 1
+            continue
+        if line_goal == goal_id or (not line_goal and line_task in task_ids):
             entries.append(line)
     if not any(entry.get("stage") == "lead_goal" for entry in entries):
         planned = _goal_plan_file_usage(goal_id)
@@ -2571,7 +2575,7 @@ def _goal_usage(goal_id: str, task_ids: set[str]) -> dict[str, Any]:
         cost = _usage_cost(entry)
         buckets = [stages.setdefault(str(entry.get("stage") or "?"), {"calls": 0, "cost": 0.0, "unknown": 0})]
         task_id = entry.get("task_id")
-        if task_id in task_ids:
+        if isinstance(task_id, str) and task_id in task_ids:
             buckets.append(by_task.setdefault(str(task_id), {"calls": 0, "cost": 0.0, "unknown": 0}))
         for bucket in buckets:
             bucket["calls"] += 1

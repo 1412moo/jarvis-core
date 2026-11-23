@@ -2952,6 +2952,24 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
               missing == {"available": False, "reason": "usage_log_missing"}
               and "- 사용량: 확인 불가(`usage_log_missing`). 0으로 보지 않습니다." in missing_reply
               and "합계 $0.00" not in missing_reply, missing_reply)
+        # task-0242 repair 1: a JSON line whose task_id or goal_id is not text is unreadable, never an error.
+        odd_log = clone.parent / "goal-usage-odd.jsonl"
+        odd_log.write_text("\n".join([
+            json.dumps({"task_id": ids["T2"], "goal_id": goal_id, "stage": "worker", "cost_usd": 0.25}),
+            json.dumps({"task_id": [1], "stage": "worker", "cost_usd": 1.0}),
+            json.dumps({"task_id": ids["T2"], "goal_id": {"a": 1}, "stage": "worker", "cost_usd": 1.0}),
+            json.dumps({"task_id": {"b": 2}, "goal_id": goal_id, "stage": "worker", "cost_usd": 1.0}),
+        ]) + "\n", encoding="utf-8")
+        claude_worker.USAGE_LOG = odd_log
+        try:
+            odd = bot._goal_usage(goal_id, {ids["T2"]})
+        finally:
+            claude_worker.USAGE_LOG = usage_log
+            odd_log.unlink()
+        check("goal usage: a line whose task_id or goal_id is not text is counted as unreadable instead of raising",
+              odd.get("by_task", {}).get(ids["T2"]) == {"calls": 1, "cost": 0.25, "unknown": 0}
+              and odd.get("stages", {}).get("worker") == {"calls": 1, "cost": 0.25, "unknown": 0}
+              and odd.get("unreadable_lines") == 3, odd)
         check("goal usage: reading the usage changed nothing", usage_log.exists() and not mixed_log.exists()
               and [json.loads(x) for x in usage_log.read_text(encoding="utf-8").splitlines()] == all_lines)
 
