@@ -67,6 +67,8 @@ class LeadResult:
     ok: bool
     reason: str = ""
     plan: LeadPlan | None = None
+    # task-0242: the numbers the lead call reported (claude_worker.usage_of), {} when no call ran.
+    usage: dict = field(default_factory=dict)
 
 
 def lead_prompt(request: str) -> str:
@@ -265,32 +267,38 @@ def _consult(
     prompt: str,
     repo_root: Path | None,
     runner: Callable[[str, Path], subprocess.CompletedProcess] | None,
-) -> tuple[subprocess.CompletedProcess | None, str]:
-    """Run the lead once on `prompt` in a clean worktree, one lead at a time. Returns (completed, "")
-    for a zero exit, else (None, reason). Never raises. task-0225: run_lead's own steps, moved here
-    unchanged so run_lead and run_goal_plan share them."""
+    stage: str = "lead",
+) -> tuple[subprocess.CompletedProcess | None, str, dict]:
+    """Run the lead once on `prompt` in a clean worktree, one lead at a time. Returns (completed, "",
+    usage) for a zero exit, else (None, reason, usage). Never raises. task-0225: run_lead's own steps,
+    moved here unchanged so run_lead and run_goal_plan share them.
+
+    task-0242: usage is what the call reported under `stage` (a non-zero exit included), a timeout
+    entry with an unknown cost when it ran out of time, and {} when no call ran (busy, no worktree,
+    the command could not start or raised)."""
 
     if not _LEAD_LOCK.acquire(blocking=False):
-        return None, "lead_busy"
+        return None, "lead_busy", {}
     try:
         root = repo_root or LEAD_REPO_ROOT or claude_worker.REPO_ROOT
         try:
             tree = _lead_worktree(root)
         except Exception:  # noqa: BLE001 - no clean tree, no lead
-            return None, "lead_failed:worktree"
+            return None, "lead_failed:worktree", {}
         try:
             completed = (runner or _run_claude)(prompt, tree)
         except subprocess.TimeoutExpired:
-            return None, "lead_timeout"
+            return None, "lead_timeout", claude_worker.timeout_usage(stage)
         except claude_worker.StageFailure as exc:
-            return None, f"lead_failed:{exc.reason}"
+            return None, f"lead_failed:{exc.reason}", {}
         except Exception as exc:  # noqa: BLE001 - the lead never takes the bot down
-            return None, f"lead_failed:{type(exc).__name__}"
+            return None, f"lead_failed:{type(exc).__name__}", {}
         finally:
             _remove_lead_worktree(root, tree)
+        usage = claude_worker.safe_usage_of(stage, completed.stdout, completed.returncode)
         if completed.returncode != 0:
-            return None, "lead_failed:exit"
-        return completed, ""
+            return None, "lead_failed:exit", usage
+        return completed, "", usage
     finally:
         _LEAD_LOCK.release()
 
@@ -313,13 +321,13 @@ def run_lead(
     its reason code (task-0183 repair 2).
     """
 
-    completed, reason = _consult(lead_prompt(request), repo_root, runner)
+    completed, reason, usage = _consult(lead_prompt(request), repo_root, runner, "lead_work")
     if completed is None:
-        return LeadResult(False, reason)
+        return LeadResult(False, reason, usage=usage)
     plan, reason = parse_lead_answer(_answer_text(completed.stdout))
     if plan is None:
-        return LeadResult(False, reason)
-    return LeadResult(True, plan=plan)
+        return LeadResult(False, reason, usage=usage)
+    return LeadResult(True, plan=plan, usage=usage)
 
 
 @dataclass
@@ -330,6 +338,9 @@ class GoalPlanResult:
     verdict: policy_gate.GoalVerdict | None = None
     digest: str = ""
     usage: dict = field(default_factory=dict)
+    # task-0242 self-review: the entry for the usage log, what _consult read (a non-zero exit and a
+    # timeout included). `usage` keeps its task-0225 meaning, so the plan file and the reply are unchanged.
+    call_usage: dict = field(default_factory=dict)
 
 
 def run_goal_plan(
@@ -341,9 +352,9 @@ def run_goal_plan(
     Gate. A dry run: nothing is created, assigned or started here or by the caller. Never raises; a
     failure carries only its reason code, never the model's text (as run_lead)."""
 
-    completed, reason = _consult(goal_plan.goal_prompt(goal), repo_root, runner)
+    completed, reason, call_usage = _consult(goal_plan.goal_prompt(goal), repo_root, runner, "lead_goal")
     if completed is None:
-        return GoalPlanResult(False, reason)
+        return GoalPlanResult(False, reason, call_usage=call_usage)
     usage: dict = {}
     try:
         # task-0225 repair 1: usage_of reads the same stdout, so it sits inside the guard too.
@@ -352,9 +363,9 @@ def run_goal_plan(
     except Exception:  # noqa: BLE001 - e.g. RecursionError on a deeply nested answer; fail closed
         plan, reason = None, "goal_answer_malformed:unreadable"
     if plan is None:
-        return GoalPlanResult(False, reason, usage=usage)
+        return GoalPlanResult(False, reason, usage=usage, call_usage=call_usage)
     return GoalPlanResult(True, plan=plan, verdict=policy_gate.judge_plan(plan, goal),
-                          digest=goal_plan.plan_digest(plan), usage=usage)
+                          digest=goal_plan.plan_digest(plan), usage=usage, call_usage=call_usage)
 
 
 def task_title_for(plan: LeadPlan) -> str | None:

@@ -817,7 +817,7 @@ def _run_help(command_text: str) -> dict[str, Any]:
             "자비스, <요청> (또는 봇 멘션 뒤 요청) - `/work <요청>`과 같음 (Owner)",
             "/goal <목표> - 팀장이 목표를 하위 작업으로 나누고 작업마다 정책 판정(auto/needs_owner/forbidden)을 보임. 계획만, task 생성·실행 없음 (Owner)",
             "/goal <goal-id> approve - 목표 계획 승인: auto 판정이고 등록된 작업 종류인 하위 작업만 TODO task로 만듦. 실행은 task마다 /go (Owner)",
-            "/goal <goal-id> status - 목표 진행 상황: 하위 작업마다 판정, 연결된 task와 그 상태, 다음 명령 하나. 읽기만 함, task 생성·상태 변경·실행 없음 (Owner)",
+            "/goal <goal-id> status - 목표 진행 상황: 하위 작업마다 판정, 연결된 task와 그 상태, 목표 사용량(API 환산 추정), 다음 명령 하나. 읽기만 함, task 생성·상태 변경·실행 없음 (Owner)",
             "/go <task-id> - 작업 승인 및 Claude Worker 실행 (Owner)",
             "/go <task-id> resume - 실패한 시도의 변경을 현재 main 위에서 이어서 검증 (Owner)",
             "/go <task-id> accept - 최종 승인: 확인 대기 중인 candidate를 QA 재확인 뒤 main에 반영 (Owner)",
@@ -1879,6 +1879,17 @@ def _run_lead_job(request: str) -> dict[str, Any]:
         # The Owner's words must fit the summary unchanged, or the Reviewer could not see them.
         return {"result_type": "lead_result", "request": request, "ok": False, "reason": "lead_request_too_long"}
     lead = claude_lead.run_lead(request)
+    result = _lead_job_result(request, summary, lead)
+    # task-0242: the lead call goes into the usage log with the task it made ("" when none). A /work
+    # task is not linked to a goal, so this line never counts toward a goal.
+    claude_worker.record_usage(lead.usage, task_id=str(result.get("task_id") or ""))
+    return result
+
+
+def _lead_job_result(request: str, summary: str, lead: Any) -> dict[str, Any]:
+    """task-0183: the lead job's result for one lead answer, creating the TODO task for a registered
+    kind. task-0242: moved out of _run_lead_job unchanged so the job can record the lead's usage."""
+
     result: dict[str, Any] = {"result_type": "lead_result", "request": request, "ok": lead.ok, "reason": lead.reason}
     if not lead.ok or lead.plan is None:
         # task-0183 repair 2: only the reason code; the model's answer text never reaches Discord.
@@ -2450,7 +2461,11 @@ def _run_goal_status(goal_id: str) -> dict[str, Any]:
     linked = _goal_task_ids(goal_id)
     unreadable = linked.pop("?", "")
     if plan is None and not linked and not unreadable:
-        return _error_payload(plan_reason)
+        payload = _error_payload(plan_reason)
+        if plan_reason == "goal_plan_failed_record":
+            # task-0242: a failed plan still cost its lead call; the refusal shows that usage.
+            payload.update(goal_id=goal_id, goal_usage=_goal_usage(goal_id, set()))
+        return payload
     tasks_dir = REPO_ROOT / "memory" / "tasks"
 
     def task_meta(task_id: str) -> dict[str, str]:
@@ -2481,8 +2496,124 @@ def _run_goal_status(goal_id: str) -> dict[str, Any]:
                      "status": meta.get("status") or "unknown"})
     approved = any(row.get("task_id") for row in rows) or bool(unreadable)
     result.update(rows=rows, approved=approved, unreadable=unreadable,
-                  next=_goal_next_command(goal_id, rows, approved))
+                  next=_goal_next_command(goal_id, rows, approved),
+                  usage=_goal_usage(goal_id, {str(row["task_id"]) for row in rows if row.get("task_id")}))
     return result
+
+
+# task-0242: /goal <goal-id> status reads the usage log; a log larger than this is not read.
+GOAL_USAGE_LOG_MAX_BYTES = 20_000_000
+GOAL_USAGE_STAGE_LABELS = (("lead_goal", "팀장"), ("worker", "Worker"), ("reviewer", "Reviewer"))
+
+
+def _usage_cost(entry: dict[str, Any]) -> float | None:
+    cost = entry.get("cost_usd")
+    return float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
+
+
+def _goal_plan_file_usage(goal_id: str) -> dict[str, Any]:
+    """task-0242: the lead usage a plan file (or a failed plan's record) holds, {} when there is none
+    or the file cannot be read. Same checks as _load_goal_plan for the file itself; writes nothing."""
+
+    try:
+        claude_worker._ensure_outside_repo(GOAL_PLAN_DIR, REPO_ROOT)
+        path = GOAL_PLAN_DIR / f"{goal_id}.json"
+        if not path.is_file() or path.stat().st_size > GOAL_PLAN_FILE_MAX_BYTES:
+            return {}
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError, claude_worker.StageFailure):
+        return {}
+    if not isinstance(record, dict) or record.get("goal_id") != goal_id:
+        return {}
+    usage = record.get("usage")
+    return dict(usage, stage="lead_goal") if isinstance(usage, dict) and usage else {}
+
+
+def _goal_usage(goal_id: str, task_ids: set[str]) -> dict[str, Any]:
+    """task-0242: the usage of one goal, read from the usage log. A line counts when it carries this
+    goal_id, or when it carries no goal_id and its task is linked to the goal (lines written before
+    task-0242). Each line counts once. The lead's plan call comes from the log, or from the plan file
+    when the log has no lead_goal line for the goal (plans made before task-0242). A call without a
+    cost is counted apart, never as 0. A missing or unreadable log gives available False. Reads only."""
+
+    log = claude_worker.USAGE_LOG
+    try:
+        if not log.is_file():
+            return {"available": False, "reason": "usage_log_missing"}
+        if log.stat().st_size > GOAL_USAGE_LOG_MAX_BYTES:
+            return {"available": False, "reason": "usage_log_too_large"}
+        text = log.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {"available": False, "reason": "usage_log_unreadable"}
+    entries: list[dict[str, Any]] = []
+    bad_lines = 0
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        try:
+            line = json.loads(raw)
+        except (ValueError, RecursionError):
+            bad_lines += 1
+            continue
+        if not isinstance(line, dict):
+            bad_lines += 1
+            continue
+        line_goal = line.get("goal_id")
+        if line_goal == goal_id or (not line_goal and line.get("task_id") in task_ids):
+            entries.append(line)
+    if not any(entry.get("stage") == "lead_goal" for entry in entries):
+        planned = _goal_plan_file_usage(goal_id)
+        if planned:
+            entries.append(planned)
+    stages: dict[str, dict[str, Any]] = {}
+    by_task: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        cost = _usage_cost(entry)
+        buckets = [stages.setdefault(str(entry.get("stage") or "?"), {"calls": 0, "cost": 0.0, "unknown": 0})]
+        task_id = entry.get("task_id")
+        if task_id in task_ids:
+            buckets.append(by_task.setdefault(str(task_id), {"calls": 0, "cost": 0.0, "unknown": 0}))
+        for bucket in buckets:
+            bucket["calls"] += 1
+            if cost is None:
+                bucket["unknown"] += 1
+            else:
+                bucket["cost"] += cost
+    return {
+        "available": True,
+        "calls": len(entries),
+        "total": sum(bucket["cost"] for bucket in stages.values()),
+        "unknown": sum(bucket["unknown"] for bucket in stages.values()),
+        "stages": stages,
+        "by_task": by_task,
+        "unreadable_lines": bad_lines,
+    }
+
+
+def _goal_usage_lines(usage: dict[str, Any]) -> list[str]:
+    """task-0242: the usage lines of a goal for Discord: the total and each stage, the calls without a
+    cost apart, and unreadable log lines as a warning."""
+
+    if not usage:
+        return []
+    if not usage.get("available"):
+        return [f"- 사용량: 확인 불가(`{_discord_safe(str(usage.get('reason') or ''))}`). 0으로 보지 않습니다."]
+    if not usage.get("calls"):
+        lines = ["- 사용량(API 환산 추정): 기록된 호출 없음"]
+    else:
+        stages = usage.get("stages") or {}
+        labels = dict(GOAL_USAGE_STAGE_LABELS)
+        order = [name for name, _ in GOAL_USAGE_STAGE_LABELS if name in stages] + sorted(
+            name for name in stages if name not in labels)
+        parts = [f"{_discord_safe(labels.get(name, name))} {stages[name]['calls']}회 ${stages[name]['cost']:.2f}"
+                 for name in order]
+        line = f"- 사용량(API 환산 추정): 합계 ${usage.get('total', 0.0):.2f} · " + " · ".join(parts)
+        if usage.get("unknown"):
+            line += f" · 비용 정보 없음 {usage['unknown']}건(합계에 넣지 않음)"
+        lines = [line]
+    if usage.get("unreadable_lines"):
+        lines.append(f"⚠️ 사용량 기록에서 읽지 못한 줄 {usage['unreadable_lines']}개는 합계에 넣지 않았습니다.")
+    return lines
 
 
 def _format_goal_status_reply(result: dict[str, Any]) -> str:
@@ -2504,6 +2635,13 @@ def _format_goal_status_reply(result: dict[str, Any]) -> str:
         title = _discord_safe(str(row.get("title") or ""))[:GOAL_STATUS_TITLE_CHARS]
         verdict = f" [{row['verdict']}]" if row.get("verdict") else ""
         task = f" → `{row['task_id']}` {row.get('status')}" if row.get("task_id") else " → task 없음"
+        spent = ((result.get("usage") or {}).get("by_task") or {}).get(str(row.get("task_id") or ""))
+        if spent:
+            # task-0242: what the linked task's calls cost so far.
+            task += f" · ${spent['cost']:.2f}" + (f", 비용 정보 없음 {spent['unknown']}건" if spent["unknown"] else "")
+        elif row.get("task_id") and (result.get("usage") or {}).get("available"):
+            # task-0242 self-review: a linked task without a recorded call says so, instead of showing nothing.
+            task += " · 기록된 호출 없음"
         lines.append(f"  · {row.get('id')} {title}{verdict}{task}")
     if result.get("plan_reason"):
         lines.append(f"⚠️ 계획 파일을 읽지 못했습니다(`{_discord_safe(str(result.get('plan_reason')))}`). "
@@ -2511,6 +2649,7 @@ def _format_goal_status_reply(result: dict[str, Any]) -> str:
     if result.get("unreadable"):
         lines.append(f"⚠️ 읽을 수 없는 task 기록이 있습니다: `{_discord_safe(str(result.get('unreadable')))}`")
     tail = [
+        *_goal_usage_lines(result.get("usage") or {}),
         f"▶️ 다음: {result.get('next')}",
         "ℹ️ 읽기만 했습니다. task 생성, 상태 변경, 실행은 하지 않았습니다.",
     ]
@@ -2525,6 +2664,8 @@ def _run_goal_job(goal: str) -> dict[str, Any]:
     created_at = datetime.now(UTC)
     goal_id = "goal-" + created_at.strftime("%Y%m%d-%H%M%S-%f")[:-3]
     planned = claude_lead.run_goal_plan(goal)
+    # task-0242: the plan call, a failed one included, goes into the usage log under this goal id.
+    claude_worker.record_usage(planned.call_usage, goal_id=goal_id)
     result: dict[str, Any] = {
         "result_type": "goal_result",
         "goal_id": goal_id,
@@ -4298,6 +4439,9 @@ def _format_reply(pipeline_result: dict[str, Any]) -> str:
             "⛔ 복구 거절: 마지막 시도의 실행 표지가 없거나, 표지나 표지가 가리키는 프로세스를 확인할 수 없어 실행이 끝났는지 알 수 없습니다.\n"
             f"- 상태와 기록은 바꾸지 않았습니다.\n- reason: `{reason}`"
         )
+    if reason == "goal_plan_failed_record" and pipeline_result.get("goal_usage"):
+        # task-0242: `/goal <goal-id> status` on a failed plan: the refusal and what the plan call cost.
+        return "\n".join([f"❌ error: `{reason}`", *_goal_usage_lines(pipeline_result["goal_usage"])])
     return f"❌ error: `{pipeline_result.get('reason')}`"
 
 
@@ -4981,6 +5125,22 @@ def _run_self_check_suite() -> dict[str, Any]:
                 and _run_command("/goal goal-20990101-000000-000 status x").get("reason") == "usage:/goal <goal-id> approve"
             )
             _record("goal_status_command", goal_status_ok, f"result={goal_status_missing}")
+
+            # task-0242: the goal usage lines never show an unknown cost or an unreadable log as $0.
+            usage_missing = _goal_usage_lines({"available": False, "reason": "usage_log_missing"})
+            usage_mixed = _goal_usage_lines({
+                "available": True, "calls": 3, "total": 0.5, "unknown": 1, "unreadable_lines": 2, "by_task": {},
+                "stages": {"lead_goal": {"calls": 1, "cost": 0.2, "unknown": 0},
+                           "worker": {"calls": 2, "cost": 0.3, "unknown": 1}},
+            })
+            goal_usage_ok = (
+                any("목표 사용량" in str(line) for line in (help_result.get("lines") or []) if str(line).startswith("/goal <goal-id> status - "))
+                and usage_missing == ["- 사용량: 확인 불가(`usage_log_missing`). 0으로 보지 않습니다."]
+                and usage_mixed[0] == "- 사용량(API 환산 추정): 합계 $0.50 · 팀장 1회 $0.20 · Worker 2회 $0.30 · 비용 정보 없음 1건(합계에 넣지 않음)"
+                and usage_mixed[1].startswith("⚠️ 사용량 기록에서 읽지 못한 줄 2개")
+                and _goal_usage_lines({"available": True, "calls": 0}) == ["- 사용량(API 환산 추정): 기록된 호출 없음"]
+            )
+            _record("goal_usage_lines", goal_usage_ok, f"missing={usage_missing} mixed={usage_mixed}")
 
             today_ymd = datetime.now(UTC).strftime("%Y-%m-%d")
             _write_task("task-0101-retro-done", "DONE", f"{today_ymd} 10:00 UTC", title="retro done item")

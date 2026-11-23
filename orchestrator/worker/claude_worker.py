@@ -347,8 +347,56 @@ def usage_of(stage: str, stdout: str, returncode: int) -> dict:
     return entry
 
 
+def safe_usage_of(stage: str, stdout: str, returncode: int | None) -> dict:
+    """task-0242: usage_of that never raises (a reply too deep to read gives empty values)."""
+
+    try:
+        return usage_of(stage, stdout, returncode)  # type: ignore[arg-type]
+    except Exception:  # noqa: BLE001 - e.g. RecursionError; the numbers are then unknown
+        return usage_of(stage, "", returncode)  # type: ignore[arg-type]
+
+
+def timeout_usage(stage: str) -> dict:
+    """task-0242: the entry of a call that ran out of time. Its cost is unknown (None), never 0."""
+
+    entry = usage_of(stage, "", None)  # type: ignore[arg-type]
+    entry["is_error"] = True
+    entry["reason"] = "timeout"
+    return entry
+
+
+def _append_usage_line(line: dict) -> None:
+    try:
+        USAGE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with USAGE_LOG.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        print(f"[usage] log write failed ({type(exc).__name__}); the run goes on", file=sys.stderr)
+
+
+def record_usage(entry: dict, *, task_id: str = "", goal_id: str = "") -> None:
+    """task-0242: append the usage of a call made outside a run (the lead) to USAGE_LOG. An empty
+    entry (no call was made) records nothing; a failed write changes nothing but the missing line."""
+
+    if not entry:
+        return
+    line = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "task_id": task_id, **entry}
+    if goal_id:
+        line["goal_id"] = goal_id
+    _append_usage_line(line)
+
+
+def _goal_usage_fields() -> dict:
+    """task-0242: the goal link of the run in progress, for its usage lines; {} for a task that was
+    not made from a goal plan."""
+
+    brief = _ACTIVE_GOAL_BRIEF.get()
+    return {"goal_id": brief.goal_id, "goal_task": brief.goal_task} if brief is not None else {}
+
+
 def _note_usage(stage: str, stdout: str, returncode: int) -> None:
-    """Add a call's usage to the active run and append it to USAGE_LOG; never changes the run."""
+    """Add a call's usage to the active run and append it to USAGE_LOG; never changes the run.
+    task-0242: a goal task's line also carries its goal_id and goal_task."""
 
     active = _ACTIVE_USAGE.get()
     if active is None:
@@ -356,13 +404,21 @@ def _note_usage(stage: str, stdout: str, returncode: int) -> None:
     task_id, entries = active
     entry = usage_of(stage, stdout, returncode)
     entries.append(entry)
-    line = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "task_id": task_id, **entry}
-    try:
-        USAGE_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with USAGE_LOG.open("a", encoding="utf-8") as log:
-            log.write(json.dumps(line, ensure_ascii=False) + "\n")
-    except OSError as exc:
-        print(f"[usage] log write failed ({type(exc).__name__}); the run goes on", file=sys.stderr)
+    line = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "task_id": task_id, **entry,
+            **_goal_usage_fields()}
+    _append_usage_line(line)
+
+
+def _note_timeout(stage: str) -> None:
+    """task-0242: a call that ran out of time still cost something unknown, so the log gets a line
+    with cost None and reason timeout. The run's own usage list (the Discord reply) is unchanged."""
+
+    active = _ACTIVE_USAGE.get()
+    if active is None:
+        return
+    line = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "task_id": active[0],
+            **timeout_usage(stage), **_goal_usage_fields()}
+    _append_usage_line(line)
 
 
 # task-0164: one Worker run per machine, across bot processes. The lock is an OS file lock on a
@@ -1417,6 +1473,7 @@ def _run_worker(worktree: Path, prompt: str) -> None:
             stdin_text=prompt,
         )
     except subprocess.TimeoutExpired:
+        _note_timeout("worker")
         raise StageFailure("worker", "worker_timeout", f"{WORKER_TIMEOUT_SECONDS}s")
     _note_usage("worker", completed.stdout, completed.returncode)
     if completed.returncode != 0:
@@ -1435,6 +1492,7 @@ def _run_reviewer(repo_root: Path, call: str) -> tuple[str, str]:
             stdin_text=call,
         )
     except subprocess.TimeoutExpired:
+        _note_timeout("reviewer")
         raise StageFailure("reviewer", "reviewer_timeout", f"{REVIEWER_TIMEOUT_SECONDS}s")
     _note_usage("reviewer", review.stdout, review.returncode)
     text = review.stdout
@@ -2602,6 +2660,7 @@ def _run_report_worker(worktree: Path, prompt: str) -> str:
             stdin_text=prompt,
         )
     except subprocess.TimeoutExpired:
+        _note_timeout("worker")
         raise StageFailure("worker", "worker_timeout", f"{WORKER_TIMEOUT_SECONDS}s")
     _note_usage("worker", completed.stdout, completed.returncode)
     if completed.returncode != 0:

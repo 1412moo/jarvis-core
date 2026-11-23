@@ -1771,6 +1771,29 @@ def lead_flow(bot, clone: Path, status_of) -> None:
     finally:
         claude_lead._LEAD_LOCK.release()
     check("lead: one lead at a time", busy.reason == "lead_busy" and not claude_lead._LEAD_LOCK.locked())
+    # task-0242: the lead's usage comes back with every outcome in which a call ran, and {} otherwise.
+    priced = lambda prompt, root: subprocess.CompletedProcess(  # noqa: E731
+        ["claude"], 0, json.dumps({"result": LEAD_OK, "total_cost_usd": 0.07}), "")
+    priced_fail = lambda prompt, root: subprocess.CompletedProcess(  # noqa: E731
+        ["claude"], 1, json.dumps({"result": "x", "total_cost_usd": 0.05}), "SECRET-DO-NOT-SHOW")
+    usage_ok = claude_lead.run_lead("x", runner=priced).usage
+    usage_exit = claude_lead.run_lead("x", runner=priced_fail).usage
+    usage_timeout = claude_lead.run_lead("x", runner=timeout).usage
+    check("lead: the usage of a plan, a failed exit and a timeout comes back; busy and a raised error give none",
+          usage_ok.get("stage") == "lead_work" and usage_ok.get("cost_usd") == 0.07
+          and usage_exit.get("cost_usd") == 0.05 and usage_exit.get("returncode") == 1 and "SECRET" not in str(usage_exit)
+          and usage_timeout.get("reason") == "timeout" and usage_timeout.get("cost_usd") is None
+          and claude_lead.run_lead("x", runner=boom).usage == {} and busy.usage == {},
+          (usage_ok, usage_exit, usage_timeout))
+    # task-0242 self-review: a failed goal plan logs its call, but the plan file's usage stays as before.
+    goal_exit = claude_lead.run_goal_plan("x", runner=priced_fail)
+    goal_timeout = claude_lead.run_goal_plan("x", runner=timeout)
+    check("goal lead: a failed exit and a timeout are logged, the plan file's usage stays empty",
+          goal_exit.reason == "lead_failed:exit" and goal_exit.usage == {}
+          and goal_exit.call_usage.get("stage") == "lead_goal" and goal_exit.call_usage.get("cost_usd") == 0.05
+          and goal_timeout.reason == "lead_timeout" and goal_timeout.usage == {}
+          and goal_timeout.call_usage.get("reason") == "timeout" and goal_timeout.call_usage.get("cost_usd") is None,
+          (goal_exit, goal_timeout))
 
     # The bot job: a registered kind creates one TODO Worker-path task; /go hands the Worker and the
     # Reviewer the Owner's own /work text, never the lead's; none and failures create nothing.
@@ -1808,8 +1831,13 @@ def lead_flow(bot, clone: Path, status_of) -> None:
               and too_long.get("reason") == "lead_request_too_long", str(too_long))
 
         claude_lead._run_claude = answer(LEAD_OK)
+        logged_before = len(claude_worker.USAGE_LOG.read_text(encoding="utf-8").splitlines()) if claude_worker.USAGE_LOG.exists() else 0
         job = bot._run_lead_job("RAG 용어 추가해 줘")
         task_id = job.get("task_id") or ""
+        lead_lines = [json.loads(x) for x in claude_worker.USAGE_LOG.read_text(encoding="utf-8").splitlines()[logged_before:]]
+        check("lead job: the /work lead call is logged with the task it made and no goal",
+              [(x["stage"], x["task_id"], "goal_id" in x) for x in lead_lines] == [("lead_work", task_id, False)]
+              and bool(task_id), lead_lines)
         record = (tasks_dir / f"{task_id}.md").read_text(encoding="utf-8") if task_id else ""
         reply = bot._format_reply(job)
         check("lead job: a registered kind creates one TODO Worker-path task that keeps the Owner's words",
@@ -2553,6 +2581,11 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
 
     real_run_claude, real_plan_dir = claude_lead._run_claude, bot.GOAL_PLAN_DIR
     previous_log = os.environ.get("FAKE_LOG")
+    # task-0242: the goal flow's usage lines go to a log of their own, so the totals below are exact.
+    real_usage_log = claude_worker.USAGE_LOG
+    usage_log = clone.parent / "goal-approve-usage.jsonl"
+    usage_log.unlink(missing_ok=True)
+    claude_worker.USAGE_LOG = usage_log
     claude_lead.LEAD_REPO_ROOT = clone
     bot.GOAL_PLAN_DIR = plan_dir
     os.environ["FAKE_LOG"] = str(log)
@@ -2636,6 +2669,28 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
               and not claude_lead._LEAD_LOCK.locked())
         check("goal status: the help lists the status command",
               any(str(line).startswith("/goal <goal-id> status - ") for line in bot._run_help("/help").get("lines") or []))
+
+        # task-0242: the plan call is in the usage log under the goal id, and status shows it.
+        plan_lines = [json.loads(x) for x in usage_log.read_text(encoding="utf-8").splitlines()] if usage_log.exists() else []
+        check("goal usage: the plan call is logged once under the goal id",
+              [(x["stage"], x["task_id"], x.get("goal_id"), x["cost_usd"]) for x in plan_lines]
+              == [("lead_goal", "", goal_id, 0.1)], plan_lines)
+        check("goal usage: before approval the status shows the lead's cost as the whole total",
+              (pending.get("usage") or {}).get("total") == 0.1
+              and (pending.get("usage") or {}).get("stages") == {"lead_goal": {"calls": 1, "cost": 0.1, "unknown": 0}}
+              and "- 사용량(API 환산 추정): 합계 $0.10 · 팀장 1회 $0.10" in bot._format_reply(pending),
+              bot._format_reply(pending))
+        failed_priced = "goal-20990101-000000-002"
+        (plan_dir / f"{failed_priced}.json").write_text(json.dumps({
+            "goal_id": failed_priced, "goal": goal_text, "ok": False, "reason": "goal_answer_malformed:json:decode",
+            "usage": {"stage": "lead_goal", "cost_usd": 0.07}}), encoding="utf-8")
+        failed_reply = bot._format_reply(bot._run_command(f"/goal {failed_priced} status"))
+        check("goal usage: a failed plan is still refused, with what its plan call cost (from the plan file)",
+              failed_reply.startswith("❌ error: `goal_plan_failed_record`")
+              and "- 사용량(API 환산 추정): 합계 $0.07 · 팀장 1회 $0.07" in failed_reply
+              and bot._run_command(f"/goal {failed_id} status").get("reason") == "goal_plan_failed_record"
+              and "기록된 호출 없음" in bot._format_reply(bot._run_command(f"/goal {failed_id} status")), failed_reply)
+        (plan_dir / f"{failed_priced}.json").unlink()
 
         approved = bot._run_command(f"/goal {goal_id} approve")
         created = {item["id"]: item for item in approved.get("created") or []}
@@ -2842,6 +2897,64 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
               f"{report.get('stage')}:{report.get('reason')}:{report_prompt[:300]}")
         os.environ["FAKE_WORKER"] = "ok"
 
+        # task-0242: after the runs every call of the goal is counted once: the lines a goal run wrote
+        # carry the goal id, and a line written before task-0242 (no goal id) is found through its task.
+        claude_worker.record_usage({"stage": "reviewer", "cost_usd": 0.3}, task_id=ids["T1"])
+        all_lines = [json.loads(x) for x in usage_log.read_text(encoding="utf-8").splitlines()]
+        t1_lines = [x for x in all_lines if x.get("task_id") == ids["T1"]]
+        goal_lines = [x for x in all_lines if x.get("goal_id") == goal_id or (not x.get("goal_id") and x.get("task_id") in ids.values())]
+        spent = bot._run_command(f"/goal {goal_id} status")
+        spent_usage = spent.get("usage") or {}
+        spent_reply = bot._format_reply(spent)
+        check("goal usage: a goal run's lines carry the goal id and its sub-task",
+              any(x.get("goal_id") == goal_id and x.get("goal_task") == "T1" for x in t1_lines)
+              and all(x.get("goal_task") == "T1" for x in t1_lines if x.get("goal_id")), t1_lines)
+        check("goal usage: a line without the goal id still counts through the linked task",
+              any("goal_id" not in x for x in t1_lines)
+              and spent_usage.get("by_task", {}).get(ids["T1"], {}).get("calls") == len(t1_lines), (t1_lines, spent_usage))
+        check("goal usage: the total is the lead and every linked task's calls, each once",
+              spent_usage.get("calls") == len(goal_lines)
+              and abs(spent_usage.get("total", 0) - sum(x["cost_usd"] for x in goal_lines if x["cost_usd"] is not None)) < 1e-9
+              and spent_usage.get("stages", {}).get("lead_goal", {}).get("calls") == 1
+              and f"`{ids['T1']}` DONE · $" in spent_reply and "- 사용량(API 환산 추정): 합계 $" in spent_reply
+              and len(spent_reply) <= bot.DISCORD_MESSAGE_CHARS, spent_reply)
+        # task-0242 self-review: a linked row without a recorded call says so, and only when the log was read.
+        bare_row = {"goal_id": goal_id, "approved": True, "next": "x",
+                    "rows": [{"id": "T1", "title": "a", "task_id": "task-9999-x", "status": "TODO"},
+                             {"id": "T2", "title": "b", "task_id": ""}]}
+        bare_read = bot._format_goal_status_reply(dict(bare_row, usage={"available": True, "calls": 0}))
+        bare_unread = bot._format_goal_status_reply(dict(bare_row, usage={"available": False, "reason": "usage_log_missing"}))
+        check("goal usage: a linked task without a recorded call says so; an unread log adds nothing to the rows",
+              "`task-9999-x` TODO · 기록된 호출 없음" in bare_read and bare_read.count("기록된 호출 없음") == 2
+              and "· 기록된 호출 없음" not in bare_unread, (bare_read, bare_unread))
+        mixed_log = clone.parent / "goal-usage-mixed.jsonl"
+        mixed_log.write_text("\n".join([
+            json.dumps({"task_id": ids["T2"], "goal_id": goal_id, "goal_task": "T2", "stage": "worker", "cost_usd": 0.25}),
+            json.dumps({"task_id": ids["T2"], "stage": "reviewer", "cost_usd": None}),
+            json.dumps({"task_id": ids["T2"], "goal_id": "goal-20990101-000000-003", "stage": "worker", "cost_usd": 9.0}),
+            json.dumps({"task_id": "task-8999-other", "stage": "worker", "cost_usd": 5.0}),
+            json.dumps({"task_id": "", "stage": "lead_work", "cost_usd": 3.0}),
+            "{not json",
+            "[1]",
+        ]) + "\n", encoding="utf-8")
+        claude_worker.USAGE_LOG = mixed_log
+        try:
+            mixed = bot._goal_usage(goal_id, {ids["T2"]})
+            missing = (mixed_log.unlink(), bot._goal_usage(goal_id, {ids["T2"]}))[1]
+            missing_reply = bot._format_reply(bot._run_command(f"/goal {goal_id} status"))
+        finally:
+            claude_worker.USAGE_LOG = usage_log
+        check("goal usage: another goal's line, an unlinked task and a /work lead call never count; an unknown cost and a bad line are told apart",
+              mixed.get("calls") == 2 and abs(mixed.get("total", 0) - 0.25) < 1e-9 and mixed.get("unknown") == 1
+              and mixed.get("unreadable_lines") == 2 and "lead_work" not in (mixed.get("stages") or {})
+              and mixed.get("by_task", {}).get(ids["T2"]) == {"calls": 2, "cost": 0.25, "unknown": 1}, mixed)
+        check("goal usage: without the usage log the status says it cannot tell, never $0",
+              missing == {"available": False, "reason": "usage_log_missing"}
+              and "- 사용량: 확인 불가(`usage_log_missing`). 0으로 보지 않습니다." in missing_reply
+              and "합계 $0.00" not in missing_reply, missing_reply)
+        check("goal usage: reading the usage changed nothing", usage_log.exists() and not mixed_log.exists()
+              and [json.loads(x) for x in usage_log.read_text(encoding="utf-8").splitlines()] == all_lines)
+
         # A task that was not made from a goal plan is untouched by all of this.
         plain = bot._run_command("/work Studyroom glossary에 목표와 무관한 용어 추가").get("task_id", "")
         plain_path = tasks_dir / f"{plain}.md"
@@ -2858,6 +2971,7 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
               and claude_worker._ACTIVE_GOAL_BRIEF.get() is None)
     finally:
         claude_lead._run_claude, bot.GOAL_PLAN_DIR = real_run_claude, real_plan_dir
+        claude_worker.USAGE_LOG = real_usage_log
         claude_lead.LEAD_REPO_ROOT = None
         os.environ["FAKE_WORKER"], os.environ["FAKE_REVIEW"] = "ok", "pass"
         if previous_log is None:
@@ -3926,6 +4040,33 @@ def usage_checks(clone: Path, worktrees: Path, tmp: Path) -> None:
         claude_worker.USAGE_LOG = real_log
     check("usage: a log write failure changes nothing in the run", r2.ok and r2.stage == "done" and len(r2.usage) == 2,
           f"{r2.stage}:{r2.reason}")
+
+    # task-0242: a line for a call made outside a run, a reply too deep to read, and a timed-out call.
+    check("usage: a task's line without a goal link carries no goal fields",
+          all("goal_id" not in x and "goal_task" not in x for x in mine), mine)
+    deep = claude_worker.safe_usage_of("lead_goal", "[" * 100000 + "]" * 100000, 0)
+    check("usage: a reply too deep to read gives empty values instead of raising",
+          deep["stage"] == "lead_goal" and deep["cost_usd"] is None and deep["returncode"] == 0, deep)
+    timed = claude_worker.timeout_usage("worker")
+    check("usage: a timed-out call has an unknown cost, never 0",
+          timed["cost_usd"] is None and timed["is_error"] is True and timed["reason"] == "timeout"
+          and timed["returncode"] is None, timed)
+    count = len(log.read_text(encoding="utf-8").splitlines())
+    claude_worker.record_usage({})
+    claude_worker.record_usage(dict(entry, stage="lead_goal"), goal_id="goal-20990101-000000-009")
+    claude_worker.record_usage(dict(entry, stage="lead_work"), task_id="task-8000-leadwork")
+    added = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()[count:]]
+    check("usage: a lead call is logged with its goal id or its task, and an empty entry logs nothing",
+          [(x["stage"], x["task_id"], x.get("goal_id")) for x in added]
+          == [("lead_goal", "", "goal-20990101-000000-009"), ("lead_work", "task-8000-leadwork", None)]
+          and added[0]["cost_usd"] == 0.2893 and all(x.get("at") for x in added), added)
+    r3, calls3, before3, after3 = run_case("usagetimeout", clone, worktrees, worker="timeout")
+    timed_lines = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()
+                   if json.loads(x).get("task_id") == "task-8000-usagetimeout"]
+    check("usage: a Worker that runs out of time leaves a timeout line with no cost, and the run's own list is unchanged",
+          not r3.ok and r3.reason == "worker_timeout" and r3.usage == []
+          and [(x["stage"], x["cost_usd"], x["reason"]) for x in timed_lines] == [("worker", None, "timeout")],
+          (r3.stage, r3.reason, timed_lines))
 
     base = {"result_type": "work_result", "task_id": "task-8000-x", "changed_files": ["a"], "test_summary": "5/5",
             "reviewer_verdict": "PASS", "qa_checks": {"a": True}, "repairs": 0, "candidate": "c" * 40, "checkpoint": "d" * 40}
