@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 15:59 UTC`
-- updated_at: `2026-11-23 18:16 UTC`
+- updated_at: `2026-11-23 18:32 UTC`
 - summary: `목표 예산 통제 1단계. 저장소 밖 목표별 append-only 예산 장부, Owner 전용 /goal <goal-id> budget <USD> 명령(처음 지정과 증액만, 정수 센트, $0.01~$100.00), 예산이 없거나 장부를 쓸 수 없으면 /goal <goal-id> approve 거절, approval_recorded 기록과 5개 항목 재사용 규칙, /goal <goal-id> status의 예산·승인 기록 상태 표시를 더한다. 실행 차단, Worker·Reviewer 호출, /go, /work, 사용량 기록 형식은 바꾸지 않는다.`
 - source_command: `Owner 지시: 목표 예산 1단계 task 등록안 승인 (Claude Code 세션)`
 
@@ -23,7 +23,7 @@
 | 항목 | 값 |
 | --- | --- |
 | baseline | `619401601518ebbd0c9f8f6d03840843266f9877` (구현 시작 시점 main HEAD, 등록 커밋. origin/main보다 1커밋 앞, 미push) |
-| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=0` (SOP §5 기본값) |
+| budget | `retry_budget=1`, `repair_budget=1` (SOP §5 기본값으로 시작). 지금 `retry_count=1`, `repair_budget=2`(Owner 결정, A62), `repair_count=2` |
 | 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0243-goal-budget`, 브랜치 `work/task-0243-goal-budget`. main 체크아웃은 그대로 둔다 |
 
 ## Owner 결정 (원문, 구현 범위 승인)
@@ -65,6 +65,18 @@ main 체크아웃에서 baseline에 worktree와 브랜치를 만들고, worktree
 ```
 
 질문 바로 앞의 보고는 candidate `849b5ec`의 Reviewer minor 지적 2건(구현 절 Manager 해석이 범위안 C에 없는 문장을 인용함, 등록 설계와 다른 동작 세 가지(빈 장부 파일을 예산 없음으로 봄, approve의 잠금 전 첫 읽기, 팀장 비용 제외 문구를 사용량 줄이 아닌 예산 줄에 둠)에 Owner 수용 기록이 없음)을 알리고, 수용하면 repair 1회로 기록만 고치며 코드는 바꾸지 않는다고 제안했다.
+
+## Owner 결정 (원문, repair 예산 증액)
+
+```text
+[Manager 질문]
+repair 예산을 1회 늘려 A2 행만 고칠까요?
+
+[Owner 답]
+예산 늘려 고쳐
+```
+
+질문 바로 앞의 보고는 repair 1 candidate `29cc65e`의 Reviewer minor 지적 1건(Manager 요약 A2 행이 승인된 범위에서 '완료 조건'을 빠뜨림)과 repair 예산(1회) 소진을 알리고, 예산을 늘리면 A2 행만 고치고 이 결정을 기록하며 코드는 바꾸지 않는다고 제안했다.
 
 ## Owner 결정 (원문, task 등록 승인)
 
@@ -215,7 +227,7 @@ task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구�
 | # | 출처 | 원문 인용 | Manager 해석과 충족 |
 | --- | --- | --- | --- |
 | A1 | Owner 결정 (원문, 구현 범위 승인) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
-| A2 | Owner 결정 (원문, 구현 범위 승인) | "task-0243 구현을 이 범위로 시작할까요?" | A4 답의 질문. 범위는 이 기록의 범위안 A~G, owned·deny 행, 예상 변경 파일, 테스트 항목 |
+| A2 | Owner 결정 (원문, 구현 범위 승인) | "task-0243 구현을 이 범위로 시작할까요?" | A4 답의 질문. 범위는 이 기록의 범위안 A~G, owned·deny 행, 예상 변경 파일, 테스트 항목, 완료 조건(완료 조건 절: 검사 통과, Reviewer PASS → QA PASS → Owner 최종 승인 → DONE → ff-only, 운영 데이터 불변 기록). 완료 조건 중 Owner 최종 승인, DONE, main 반영은 A12대로 보고 뒤 Owner가 정한다(repair 2) |
 | A3 | Owner 결정 (원문, 구현 범위 승인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
 | A4 | Owner 결정 (원문, 구현 범위 승인) | "범위 승인, 진행해." | 구현 승인. 조건은 A5~A12 |
 | A5 | Owner 결정 (원문, 구현 범위 승인) | "task-0243에 등록된 A~G 설계와 승인된 변경 파일 및 테스트 범위 안에서만 구현해 주세요." | 변경 파일은 owned 행의 다섯(새 `goal_budget.py`, `bot_minimal.py`, `run_smoke_tests.py`, SOP §10.1, 이 기록)뿐이다. Discord self-check suite는 `bot_minimal.py` 안에 있다(예상 변경 파일 절의 단서). A~G와 다른 해석은 구현 절 Manager 해석 다섯 줄이다(빈 파일, recorded_only 판정, 잠금 전 첫 읽기, "(예산 제외)" 위치, 모듈 import). 이 중 등록 설계와 동작이 다른 세 가지(빈 파일, 잠금 전 첫 읽기, "(예산 제외)" 위치)는 A54~A58의 Owner 수용으로 정했다 |
@@ -272,6 +284,11 @@ task 등록 승인과 실제 구현 승인은 별개입니다. 이후에도 구�
 | A56 | Owner 결정 (원문, 설계 차이 수용) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
 | A57 | Owner 결정 (원문, 설계 차이 수용) | "수용, repair 진행" | 세 가지 동작을 그대로 둔다. repair 1(`repair_count=1`, `repair_budget=1`)은 이 기록만 고친다 |
 | A58 | Owner 결정 (원문, 설계 차이 수용) | "질문 바로 앞의 보고는 candidate `849b5ec`의 Reviewer minor 지적 2건(구현 절 Manager 해석이 범위안 C에 없는 문장을 인용함, 등록 설계와 다른 동작 세 가지(빈 장부 파일을 예산 없음으로 봄, approve의 잠금 전 첫 읽기, 팀장 비용 제외 문구를 사용량 줄이 아닌 예산 줄에 둠)에 Owner 수용 기록이 없음)을 알리고, 수용하면 repair 1회로 기록만 고치며 코드는 바꾸지 않는다고 제안했다." | repair 1은 이 결정 블록, A5 행, 구현 절 Manager 해석 두 줄(빈 파일, 잠금 전 첫 읽기의 근거), A54~A58, Reviewer 절, Repair 1 절, updated_at만 바꿨다. 코드, smoke, SOP는 바꾸지 않았다 |
+| A59 | Owner 결정 (원문, repair 예산 증액) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A60 | Owner 결정 (원문, repair 예산 증액) | "repair 예산을 1회 늘려 A2 행만 고칠까요?" | A62 답의 질문. 대상은 repair 1 candidate의 Reviewer 지적(A2 행의 완료 조건 누락) |
+| A61 | Owner 결정 (원문, repair 예산 증액) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A62 | Owner 결정 (원문, repair 예산 증액) | "예산 늘려 고쳐" | `repair_budget`을 2로 늘린다 |
+| A63 | Owner 결정 (원문, repair 예산 증액) | "질문 바로 앞의 보고는 repair 1 candidate `29cc65e`의 Reviewer minor 지적 1건(Manager 요약 A2 행이 승인된 범위에서 '완료 조건'을 빠뜨림)과 repair 예산(1회) 소진을 알리고, 예산을 늘리면 A2 행만 고치고 이 결정을 기록하며 코드는 바꾸지 않는다고 제안했다." | repair 2는 A2 행과 이 결정의 기록(이 블록, A59~A63, Reviewer 절, Repair 2 절, 기준선 budget 행, updated_at)만 바꿨다. 코드, smoke, SOP는 바꾸지 않았다 |
 
 ## 범위 (A4의 범위 승인으로 확정)
 
@@ -344,4 +361,16 @@ FINDINGS(minor 2). Reviewer의 self_deviations 1건(`git grep`에 여러 패턴�
 
 - 이 기록: 설계 차이 수용 결정 블록과 A54~A58을 더하고, A5 행과 구현 절 Manager 해석 두 줄(빈 파일이 범위안 A와 다르다는 것, 잠금 전 첫 읽기의 근거)을 고쳤다.
 - 코드, smoke, SOP는 바꾸지 않았다. `repair_budget=1`, `repair_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+- repair 뒤 preflight `--require-quotes` PASS. 코드 변경이 없어 Worker smoke는 다시 돌리지 않았고 QA에서 돈다.
+
+## Reviewer (candidate `29cc65e995a3b813d3c2c89c5ed3778866c8c61e`)
+
+첫 리뷰는 PASS였지만 self_deviations 1건(`git diff --stat`, 허용 형식에 없는 옵션)이 있어 무효로 보고, source 변경 없이 같은 candidate에 한 번 다시 했다(`retry_count=1`). 다시 한 리뷰는 self_deviations 없이 FINDINGS(minor 1):
+
+1. Manager 요약 A2 행이 승인 문단의 범위 목록(범위안 A~G, owned·deny 행, 예상 변경 파일, 테스트 항목, 완료 조건)에서 "완료 조건"을 빠뜨렸고, 다른 행도 완료 조건 절을 승인과 잇지 않았다. 처리: repair 예산이 소진되어 Owner에게 물었고 Owner가 "예산 늘려 고쳐"로 답했다(위 repair 예산 증액 블록, A59~A63). repair 2에서 고쳤다.
+
+## Repair 2
+
+- 이 기록: A2 행에 완료 조건을 더하고(Owner 최종 승인, DONE, main 반영은 A12대로 보고 뒤 Owner가 정함), repair 예산 증액 블록과 A59~A63을 더하고, 기준선 budget 행을 지금 값으로 고쳤다.
+- 코드, smoke, SOP는 바꾸지 않았다. `repair_budget=2`(Owner 결정), `repair_count=2`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
 - repair 뒤 preflight `--require-quotes` PASS. 코드 변경이 없어 Worker smoke는 다시 돌리지 않았고 QA에서 돈다.
