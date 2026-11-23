@@ -2,11 +2,12 @@
 
 - id: `task-0242-record-goal-usage-and-show-it-in-goal-status`
 - title: `Record goal usage and show it in goal status`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 04:43 UTC`
-- updated_at: `2026-11-23 11:43 UTC`
+- updated_at: `2026-11-23 12:22 UTC`
 - summary: `목표에 쓴 AI 사용량을 한곳에서 볼 수 없었다. Worker·Reviewer 사용량 줄에 goal_id를 더하고 팀장 /goal·/work 호출과 시간 초과 호출도 같은 사용량 기록에 남기며, /goal <goal-id> status가 목표 합계와 단계별·task별 사용량(API 환산 추정)을 보인다. 예산, 실행 차단, 승인 정책 변경은 없다.`
+- completion_evidence: `candidate 7c4cd0cd8a836d2e464be514e60910c92fc5e998 (repair 3): Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Radar, Studyroom and Research Council smoke, no-secrets, Worker smoke 874/0 with a temporary report folder and usage log); Owner final approval`
 - source_command: `Owner 지시: 로드맵 3단계 중 1~2단계(사용량 기록 통합·목표별 조회) 제안 범위로 진행 (Claude Code 세션)`
 
 ## 기준선
@@ -135,6 +136,10 @@ Console의 Create Local Task Preview를 확인하고 Confirm해 TODO 기록을 �
 | A26 | Owner 결정 (원문, repair 예산 재증액) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
 | A27 | Owner 결정 (원문, repair 예산 재증액) | "한 번 더 늘려" | `repair_budget`을 3으로 늘린다 |
 | A28 | Owner 결정 (원문, repair 예산 재증액) | "질문 바로 앞의 보고는 repair 2 candidate의 Reviewer minor 지적 1건(repair 예산 증액 블록의 맥락 문장을 인용한 Manager 요약 행이 없음)과 repair 예산(2회) 소진을 알리고, task 기록에 그 요약 행(A23) 하나와 이 결정의 기록만 더하며 코드와 SOP는 바꾸지 않는다고 제안했다." | repair 3은 task 기록만 고쳤다: A23 행과 이 결정의 기록(이 블록, A24~A28, Reviewer 절, Repair 3 절, updated_at). 코드, smoke, SOP는 바꾸지 않았다 |
+| A29 | Owner 결정 (원문, 최종 승인) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A30 | Owner 결정 (원문, 최종 승인) | "task-0242를 최종 승인할까요?" | A32 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A31 | Owner 결정 (원문, 최종 승인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A32 | Owner 결정 (원문, 최종 승인) | "승인" | 최종 승인. DONE 처리와 main ff-only 반영을 한다. history 한 줄, push, 봇 재시작은 포함하지 않는다 |
 
 ## Self-review
 
@@ -185,3 +190,33 @@ FINDINGS(minor 1):
 - 이 기록: Manager 요약에 A23(예산 증액 블록의 맥락 문장)을 더하고, 재증액 결정 블록과 A24~A28을 더했다.
 - 코드, smoke, SOP는 바꾸지 않았다. `repair_budget=3`(Owner 결정), `repair_count=3`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
 - repair 뒤 preflight `--require-quotes` PASS. 코드 변경이 없어 Worker smoke는 다시 돌리지 않았고 QA에서 돈다.
+
+## Reviewer 결과 (candidate `7c4cd0cd8a836d2e464be514e60910c92fc5e998`)
+
+verdict PASS, findings 없음, self_deviations 없음. 이 절부터 아래 Complete 절까지는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다. Reviewer unverified(Worker smoke, Discord self-check, SOP validator, preflight, Console·앱 smoke와 check_no_secrets, 실제 reports 폴더와 사용량 기록이 그대로인지)는 아래 QA에서 실행해 확인했다.
+
+## QA 결과 (candidate `7c4cd0cd8a836d2e464be514e60910c92fc5e998`)
+
+- 저장소 밖 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 실행 전 작업 트리 깨끗(ignored 포함), baseline 대비 변경 파일 6개(범위 owned 행 안), `jarvis.bat` 트리에 없음. QA worktree는 지웠다.
+- `git diff --check` 통과, 사전 점검 `--require-quotes` PASS, SOP validator PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, Research Council smoke rc=0, `check_no_secrets.py` PASS, Worker smoke `total=874 failed=0`.
+- Worker smoke는 `JARVIS_REPORT_DIR`와 `JARVIS_USAGE_LOG`를 46자 임시 경로로 돌려 실행했다. 실제 reports 폴더 140개와 실제 사용량 기록 24줄은 실행 전후 같았고 임시 폴더는 지웠다.
+- 실행 뒤 QA worktree에 ignored `apps/research-council/artifacts/`(Research Council smoke 산출물)만 생겼고 worktree와 함께 지웠다.
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(SOP §10.1 변경이 candidate에 들어 있다).
+- 확인하지 못한 것: 실제 봇에서의 `/goal <goal-id> status` 사용량 줄과 실제 실행이 남기는 goal id 줄(봇 재시작 뒤 적용된다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0242를 최종 승인할까요?
+
+[Owner 답]
+승인
+```
+
+history 한 줄은 승인 범위에 없어 넣지 않았다.
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan-history.md`는 바꾸지 않았다. push와 봇 재시작은 하지 않는다.
