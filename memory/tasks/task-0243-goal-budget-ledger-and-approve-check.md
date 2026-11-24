@@ -5,7 +5,7 @@
 - status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-23 15:59 UTC`
-- updated_at: `2026-11-23 19:44 UTC`
+- updated_at: `2026-11-24 04:31 UTC`
 - summary: `목표 예산 통제 1단계. 저장소 밖 목표별 append-only 예산 장부, Owner 전용 /goal <goal-id> budget <USD> 명령(처음 지정과 증액만, 정수 센트, $0.01~$100.00), 예산이 없거나 장부를 쓸 수 없으면 /goal <goal-id> approve 거절, approval_recorded 기록과 5개 항목 재사용 규칙, /goal <goal-id> status의 예산·승인 기록 상태 표시를 더한다. 실행 차단, Worker·Reviewer 호출, /go, /work, 사용량 기록 형식은 바꾸지 않는다.`
 - completion_evidence: `candidate c786b1e86e2cee5a75510d8de5f25b7af9219784 (repair 3): Reviewer PASS (no findings, no self_deviations); QA PASS in a fresh detached worktree (diff check, preflight, SOP validator, Console self-test and smoke, intake smoke, Discord self-check suite, Radar, Studyroom and Research Council smoke, no-secrets, Worker smoke 924/0 with temporary report, usage, goal budget and goal plan paths); Owner final approval`
 - source_command: `Owner 지시: 목표 예산 1단계 task 등록안 승인 (Claude Code 세션)`
@@ -441,3 +441,15 @@ history 한 줄은 승인 범위에 없어 넣지 않았다.
 ## Complete
 
 Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan-history.md`는 바꾸지 않았다. push와 봇 재시작은 하지 않는다.
+
+## 실사용 확인 (실제 봇, 2026-11-24)
+
+Owner의 "봇 재시작해" 지시로, 진행 중인 Worker가 없음을 확인한 뒤 봇 프로세스만 끝냈고 감시 스크립트가 봇을 다시 띄웠다. 그 뒤 Owner가 서비스를 다시 시작해 감시 스크립트(`scripts/discord_bot_service.ps1 -Run`, PID 8728)와 봇(`bot_minimal.py`, PID 18124)이 `2026-11-24 04:26:41 UTC`에 main 체크아웃에서 시작했다. 그 시점 main HEAD는 이 task의 DONE checkpoint `f4f93995903d7312c5c385346649d7d76ccbebf7`이다. 봇은 Discord에 다시 연결했고 시작 점검은 `worker_running=False stalled=0 orphaned=0 other_doing=0`이었다. `jarvis.bat`는 쓰지 않았다.
+
+- 명령과 Discord 메시지(Owner가 붙여 준 원문 기준):
+  - `/goal goal-20261121-041038-712 status`: task-0242 실사용 확인과 같은 머리줄, 목표, "승인: 승인 전", 하위 작업 2개(T1 `[needs_owner]`, T2 `[forbidden]`, 둘 다 task 없음) 다음에 "예산: 없음. `/goal goal-20261121-041038-712 budget <USD>`로 정해야 승인할 수 있습니다 · 팀장 계획 비용은 예산에서 제외" 줄과 "사용량(API 환산 추정): 합계 $0.21 · 팀장 1회 $0.21" 줄이 보였다. 다음 명령은 승인으로 만들 task가 없다는 기존 안내 그대로였다(만들 task가 없는 목표라 budget 안내로 바뀌지 않음, `_goal_budget_next`의 규칙대로). 마지막 줄은 읽기만 했다는 기존 문구였다.
+  - `/goal goal-20261121-041038-712 budget 5.001`: "❌ error: `goal_budget_amount_invalid`"와 "금액은 USD로 소수 둘째 자리까지 적습니다(예: `5`, `$5.00`, `12.5`)".
+  - `/help`: `/goal <goal-id> budget <USD>` 줄과 "예산이 있어야 함"이 들어간 approve 줄이 보였다.
+- 실행 뒤 운영 예산 장부 폴더는 없는 그대로이고(금액 형식 거절은 장부 전에 끝난다), 계획 파일은 5319바이트·수정 시각 `2026-11-21 13:11:17 +0900` 그대로, 실제 사용량 기록 24줄, reports 폴더 140개, 계획 파일 10개 그대로이며 main 작업 트리도 그대로다(`jarvis.bat`만 untracked).
+- 확인한 것: 실제 봇에서 status가 예산 없음과 팀장 비용 제외를 보이고, budget 명령이 잘못된 금액을 장부 전에 거절하며, 도움말이 새 명령을 보인다. 아무것도 쓰지 않았다.
+- 확인하지 못한 것: 올바른 금액의 `budget`(운영 장부 생성), 예산 없는 approve 거절, 승인 기록과 재사용·불일치, 일부 생성 status, 장부 손상·잠금 경합 응답(실제로 승인할 목표가 없어 하지 않았다. smoke와 self-check가 대신한다).
