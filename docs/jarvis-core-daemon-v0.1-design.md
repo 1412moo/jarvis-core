@@ -6,6 +6,9 @@
 
 코드 근거의 줄 번호는 baseline `77e419070682154e42b91c58384aca097da59b24` 기준이다.
 
+2026-11-25 Owner 결정(task-0246)으로 D-1·D-3·D-8이 정해져 1·4·6.2·10·11·12절을 고쳤다. 바꾼 위치와 결정 내용은
+14절에 있다. 나머지 결정 항목은 잠정 참고안이다.
+
 ## 1. 목표와 비목표
 
 최종 방향은 PC에서 Jarvis가 계속 실행되고, Owner가 자체 앱·Web UI·모바일·Discord 중 어느 것으로든
@@ -15,7 +18,7 @@ AI 팀과 대화하고, 작업을 지시하고, 진행 상황을 보고, 승인�
 | 한다 (이 설계) | 하지 않는다 (이 설계) |
 | --- | --- |
 | 명령 처리와 Worker 실행을 소유할 Core 데몬의 책임과 경계를 정한다 | 코드 작성, 파일 이동, 봇 수정·재시작 |
-| 클라이언트와 데몬 사이의 HTTP 명령·WebSocket 이벤트 계약을 정한다 | 기준 문서(AGENTS.md, SOP, master-plan, task-model) 수정 |
+| 클라이언트와 데몬 사이의 HTTP 명령·이벤트 스트림(S1은 SSE, D-8) 계약을 정한다 | 기준 문서(AGENTS.md, SOP, master-plan, task-model) 수정 |
 | 인증·기기 권한·승인 근거 이전의 선택지를 정리한다 | 새 승인 예외나 잠금 해제 |
 | 단계별 slice와 Owner 결정 목록을 낸다 | Discord 제거, 외부 네트워크 노출, 패키지·로컬 LLM 설치 |
 
@@ -93,9 +96,12 @@ Discord 메시지
 
 ### 4.1 원칙
 
-- 명령과 승인은 HTTP, 진행과 상태 변화는 WebSocket이다. WebRTC·PeerJS는 쓰지 않는다. 텍스트와
-  이벤트에는 필요 없고, PeerJS는 외부 시그널링 서버에 의존한다. 참고한 세 프로젝트도 제어 통신은
-  WebSocket이고 WebRTC는 음성에만 쓴다(13절).
+- 명령과 승인은 HTTP다. 진행과 상태 변화는 S1에서 표준 라이브러리 SSE(Server-Sent Events)로 보낸다(D-8,
+  task-0246). 읽기 전용 단방향 스트림이라 SSE로 충분하고, Python 표준 라이브러리에는 WebSocket 서버가 없어
+  설치 없이 만들 수 있다. WebSocket은 S1에서 만들지 않고, 양방향 통신이 실제로 필요해지는 단계에서
+  별도로 검토한다(4.5).
+- WebRTC·PeerJS는 쓰지 않는다. 텍스트와 이벤트에는 필요 없고, PeerJS는 외부 시그널링 서버에 의존한다.
+  참고한 세 프로젝트는 제어 통신에 WebSocket을, 음성에만 WebRTC를 쓴다(13절).
 - 바인드는 `127.0.0.1`만이다. Console과 같다(`apps/jarvis-console/run_web_app.py:87`).
 - 스키마는 버전이 있는 문서(`protocol_version`)로 고정하고, 모르는 필드·버전은 거부한다.
 
@@ -107,7 +113,8 @@ Discord 메시지
 | `GET /v1/tasks`, `GET /v1/tasks/{id}` | task 목록과 기록 | 파일 기준값 그대로 |
 | `POST /v1/commands/preview` | 명령 문자열의 결과 미리보기, 쓰기 없음 | 응답에 1회용 confirm 토큰과 정확한 확인 문구 |
 | `POST /v1/commands/confirm` | 토큰 + 확인 문구로 실행 | `Idempotency-Key` 필수 |
-| `GET /v1/events?after=<seq>` | 놓친 이벤트 다시 받기 | WebSocket 재연결 보조 |
+| `GET /v1/events/stream` | 이벤트 스트림(SSE, `text/event-stream`) | 읽기 scope. S1은 루프백 한정 |
+| `GET /v1/events?after=<seq>` | 놓친 이벤트 다시 받기 | 스트림 재연결 보조 |
 
 - Preview·Confirm 형식은 Console의 server-held snapshot과 1회용 토큰 방식(`TaskTransitionRegistry`,
   `run_web_app.py:3170`)을 따른다. Confirm은 Preview 당시 snapshot과 현재 상태가 다르면 거부한다.
@@ -115,12 +122,19 @@ Discord 메시지
   거부한다.
 - 읽기 전용 명령(`/status`, `/report`, `/help`)은 Preview 없이 바로 실행할 수 있다.
 
-### 4.3 WebSocket 이벤트
+### 4.3 이벤트 스트림 (S1: SSE)
 
-연결: `GET /v1/ws` 뒤 첫 프레임은 `hello{protocol_version, device_token}`이다. 데몬은
-`hello_ok{seq_head, snapshot}`으로 답한다.
+연결: `GET /v1/events/stream`. 응답은 `Content-Type: text/event-stream`이고 연결을 열어 둔다.
 
-이벤트 프레임: `{type:"event", seq, at, kind, task_id?, goal_id?, payload}`.
+- 이벤트 하나는 `id: <seq>`, `event: <kind>`, `data: <JSON 한 줄>` 세 줄과 빈 줄이다. `data`는
+  `{seq, at, kind, task_id?, goal_id?, payload}`이다.
+- 다시 연결할 때 클라이언트는 마지막 `seq`를 `Last-Event-ID` 헤더로 보낸다. 데몬은 그 뒤의 이벤트부터
+  보낸다. 오래 끊겼으면 `GET /v1/events?after=`로 메운다. 다시 보낼 수 있는 범위는 아래 `seq` 항목의 S1
+  기준을 따른다.
+- 일정 간격으로 `:` 주석 줄(keep-alive)을 보내 끊긴 연결을 알아챈다.
+- 바인드는 `127.0.0.1`만이다. `Origin`이 있으면 데몬 자신의 origin만 받는다. 동시 연결 수·버퍼 같은
+  자원 상한은 S1 task가 정한다.
+- 스트림은 읽기만 한다. 이 연결로 명령을 받지 않는다.
 
 | kind | 내용 | 출처 |
 | --- | --- | --- |
@@ -130,14 +144,22 @@ Discord 메시지
 | `task.changed` | task id, 이전·현재 상태 | task 기록 writer |
 | `daemon.check` | 기동 점검 결과 | `_stalled_doing_scan` |
 
-- `seq`는 데몬이 단조 증가로 매기고 이벤트 로그(8절)에 먼저 쓴 뒤 보낸다. 클라이언트는 마지막 `seq`를
-  기억했다가 재연결 때 `GET /v1/events?after=`로 메운다.
+- `seq`는 데몬이 단조 증가로 매긴다. S1 기준: 다시 보낼 수 있는 범위는 메모리 버퍼에 남은 이벤트로
+  제한하고, 그 크기는 S1 task가 정한다. 이벤트 로그(8절)에 먼저 쓴 뒤 보내는 방식은 로그를 두는 단계에서
+  정한다.
 - 이벤트에는 프롬프트, 모델 답변 원문, 파일 내용, 비밀값을 넣지 않는다. 지금 Discord에 보내는 수준과 같다.
 
 ### 4.4 오류
 
 오류는 `{ok:false, error:<코드>, detail?}`이다. 코드는 지금 결과의 `reason` 값을 그대로 쓴다.
 인증 실패는 지금처럼 `unauthorized` 하나로만 답하고 이유를 밝히지 않는다(`bot_minimal.py:246` 주석).
+
+### 4.5 WebSocket (S1에서 만들지 않음)
+
+양방향 통신(예: 스트림 위의 명령, 음성)이 실제로 필요해지면 그 단계에서 별도로 검토한다(D-8). 표준
+라이브러리로 직접 구현할지 외부 패키지를 들일지도 그때 정하며, 패키지 설치는 즉시 escalation 대상이다.
+이 설계의 이전 판에 있던 연결 형식(`GET /v1/ws`, 첫 프레임 `hello{protocol_version, device_token}`,
+`hello_ok{seq_head, snapshot}`)은 그 검토의 참고안으로만 남긴다.
 
 ## 5. 인증과 기기 권한
 
@@ -191,14 +213,21 @@ Discord에서 보낸 명령도 S3부터는 같은 데몬 게이트를 지난다.
 - 지금 감사 기록은 신원을 남기지 않는다. `KIND_ACTOR_MAP`은 역할 상수만 두고(`orchestrator/audit-chain/audit_entry.py:34`),
   `FORBIDDEN_PAYLOAD_KEYS`는 `user_id`, `author_id`, `owner_id` 등을 금지한다(`:44`). 회귀 검사
   `audit_payload_has_no_owner_identity`(`bot_minimal.py:5761`)가 이를 지킨다.
-- 선택지:
-  - **(가) 불변식 유지 (추천).** 감사 기록에는 지금처럼 역할(`owner`)만 남기고, 어느 기기가 승인했는지는
+- **결정(D-3, 2026-11-25 Owner 결정, task-0246): (가).** 감사 기록에는 역할(`owner`, `orchestrator`)만
+  남기고 Discord user ID나 기기 ID를 넣지 않는다. 아래 선택지는 결정 전 기록이다.
+- 선택지(결정 전):
+  - **(가) 불변식 유지 (추천, 채택).** 감사 기록에는 지금처럼 역할(`owner`)만 남기고, 어느 기기가 승인했는지는
     감사 체인 밖의 데몬 기기 기록에만 둔다. 감사 스키마와 회귀 검사는 바꾸지 않는다.
   - **(나) 기기 식별자 기록.** 감사 payload에 기기 id(사람 신원이 아닌 무작위 id)를 넣는다.
     `FORBIDDEN_PAYLOAD_KEYS`, payload 키 집합 검사, 회귀 검사를 함께 바꿔야 한다.
 - 어느 쪽이든 Discord 사용자 ID, token, 해시는 감사 기록에 넣지 않는다. 결정은 12절 D-3.
-- 이 결정은 master-plan에 이미 대기 중인 "승인 감사 기록에 승인자 ID 추가 여부"(`docs/master-plan.md:112`)와
-  같은 결정이다. 새 결정 항목을 만들지 않고 그 항목으로 답한다.
+- 이 결정은 master-plan에 대기 중이던 "승인 감사 기록에 승인자 ID 추가 여부"와 같은 결정이며, 그 항목은
+  이 결정으로 닫혔다(task-0246).
+- 결정에 따른 제약: 데몬의 승인 경로도 지금 게이트 계약을 따라 `_run_command`에 명령 문자열만 넘긴다.
+  기기 id, 토큰 해시, 페어링 정보는 감사 payload에 넣지 않는다. `device_id`는 `FORBIDDEN_PAYLOAD_KEYS`에
+  글자 그대로 있지 않으므로 이 키를 막는 것은 payload 키 집합 완전 일치 검사다. 이 검사를 느슨하게
+  바꾸면 D-3 위반이다. 결정을 뒤집으려면 P2-4 불변식, 감사 스키마 3곳, 회귀 검사를 함께 바꾸는 새 Owner
+  결정이 필요하다.
 
 ### 6.3 Console D1과의 관계
 
@@ -249,15 +278,18 @@ D1을 개정해야 한다. S1·S2의 Web UI는 승인 동작 없이 읽기와 ta
 
 ## 10. 기준 문서 변경안 (제안만, 이번 task에서 바꾸지 않음)
 
+"이번 task"는 task-0245다. task-0246에서 끝난 두 행은 시점 칸에 표시했고, 나머지 행은 그대로 각 시점의 task가
+다룬다.
+
 | 문서 | 바꿀 곳 | 제안 | 시점 |
 | --- | --- | --- | --- |
 | SOP §10 | 첫 문단의 실행 주체 "Discord 봇" (`docs/jarvis-multi-agent-sop-v0.1.md:303`) | 실행 주체를 "Jarvis Core 데몬(및 전환 기간의 Discord 봇)"으로 넓히고, 시작과 최종 승인 지점이 하나씩이라는 문장을 더한다 | S3 전 |
 | SOP §10.1 | 표와 안전 핵심 목록 | 데몬 파일을 안전 핵심에 더한다 | S1 전 |
 | `SAFETY_KERNEL_PATHS` | `orchestrator/worker/claude_worker.py:173` | 데몬 모듈 경로(예: `orchestrator/core-daemon/`)를 더한다. `scripts/validate_multi_agent_sop.py`도 맞춘다 | S1 전 |
 | master-plan | 잠긴 고위험 기능(`docs/master-plan.md:126`, `:129`) | background worker와 모바일 원격 실행 잠금은 유지하되, 데몬이 Worker 예외의 실행 주체가 될 수 있다는 문장을 Worker 예외 문단에 더한다 | S3 전 |
-| master-plan | Current reason (`docs/master-plan.md:175`) | task-0038의 "자체 협업 UI는 Buzz와 중복" 판단을 재검토한 결과를 기록한다 | 이 설계 승인 뒤 |
+| master-plan | Current reason (`docs/master-plan.md:175`) | task-0038의 "자체 협업 UI는 Buzz와 중복" 판단을 재검토한 결과를 기록한다 | 완료(task-0246) |
 | master-plan | D1 (`docs/master-plan.md:110`, `:174`) | Web UI 승인을 허용하려면 D1을 개정한다. 허용 전까지는 그대로 | S3 전 |
-| 감사 스키마 | `audit_entry.py:34`, `:44` | 6.2 (가)면 변경 없음, (나)면 변경 | D-3 결정 뒤 |
+| 감사 스키마 | `audit_entry.py:34`, `:44` | 6.2 (가)면 변경 없음, (나)면 변경 | (가) 결정, 변경 없음(task-0246) |
 | task-model | — | 변경 없음 예상. 새 상태를 만들지 않는다 | — |
 
 모든 변경은 safety kernel 파일을 건드리므로 Worker 파이프라인이 아니라 수동 SOP로 한다.
@@ -269,27 +301,48 @@ Discord는 S4까지 그대로 유지한다.
 
 | 단계 | 내용 | 하지 않는 것 | 선행 조건 |
 | --- | --- | --- | --- |
-| S1 | 읽기 전용 이벤트 스트림. 지금 봇이 Worker 진행 단계를 Discord에 보낼 때 같은 정보를 `127.0.0.1` WebSocket으로도 발행한다. 인증은 루프백 한정 | 명령 수신, 승인, 실행 이전, 원격 | SOP §10.1·안전 핵심 목록 변경 |
-| S2 | Web UI의 채팅·진행 화면. 팀장 대화 저장(SQLite), `read`·`operate` 명령 | 승인(`approve`), 실행 시작 | D-1, D-7 |
-| S3 | 승인 이전. `approve` scope, Preview·Confirm, 실행 주체를 데몬으로(봇은 클라이언트) | 원격 접속 | D-2, D-3, D-5, D-6, SOP §10·master-plan·D1 개정 |
+| S1 | 읽기 전용 이벤트 스트림. 지금 봇이 Worker 진행 단계를 Discord에 보낼 때 같은 정보를 `127.0.0.1` SSE(4.3)로도 발행한다. 인증은 루프백 한정. 다음 패키지 ID `core-daemon-s1-sse-v0.1` | 명령 수신, 승인, 실행 이전, 원격, WebSocket | D-1·D-8 결정(완료, task-0246), `bot_minimal.py` 안전 핵심 변경의 수동 SOP, SOP §10.1·안전 핵심 목록 변경, 봇 재시작 Owner 승인(11.1) |
+| S2 | Web UI의 채팅·진행 화면. 팀장 대화 저장(SQLite), `read`·`operate` 명령 | 승인(`approve`), 실행 시작 | D-1(결정됨), D-7, D-9 |
+| S3 | 승인 이전. `approve` scope, Preview·Confirm, 실행 주체를 데몬으로(봇은 클라이언트) | 원격 접속 | D-2, D-3(결정됨), D-5, D-6, SOP §10·master-plan·D1 개정 |
 | S4 | 모바일 읽기 전용. 기기 페어링, Tailscale Serve | 모바일 승인·실행 | D-4 |
 | S5 이후 | 모바일 승인, 데스크톱 셸·알림, Discord를 선택 인터페이스로 낮춤 | — | 각각 Owner 결정 |
 
 S1을 첫 slice로 두는 이유: 승인과 실행 경로를 전혀 바꾸지 않고, 데몬과 이벤트 계약을 실제로 검증할 수 있다.
 
+Core 데몬 방향 채택(D-1)은 master-plan의 잠긴 기능을 풀지 않는다. 각 단계가 잠긴 기능에 닿으면 그 단계
+task에서 별도 Owner 승인을 받는다.
+
+### 11.1 S1 봇 재시작 절차
+
+S1은 봇 프로세스 안에서 진행 이벤트를 내보내므로 안전 핵심 경로인 `adapters/discord/bot_minimal.py`를 바꾼다.
+Worker 파이프라인으로는 할 수 없고 수동 SOP로만 한다. 바뀐 코드는 봇을 재시작해야 적용된다.
+
+1. S1 task의 완료 조건을 둘로 나눈다. (가) candidate가 Reviewer·QA를 통과해 main에 반영됨, (나) 봇 재시작
+   뒤 실사용 확인. (나)가 끝나기 전에는 스트림이 동작한다고 기록하지 않는다.
+2. 재시작은 운영 영향 작업이라 승인 없이 하지 않는다(AGENTS.md 원칙 3). Manager는 (가) 뒤에 재시작 승인을
+   따로 묻고, Owner가 승인하거나 직접 재시작한다.
+3. 재시작 전에 `DOING`·`NEEDS_APPROVAL` Worker 작업이 없는지 확인한다. 있으면 재시작하지 않는다.
+4. 재시작은 지금의 로그온 세션 감독 루프(`scripts/discord_bot_service.ps1`)를 통해 한다.
+5. 이벤트 송출 실패는 Worker 실행에 영향을 주지 않는다. 지금 Discord 진행 보고가 실패해도 실행이 계속되는
+   것과 같은 원칙이다(SOP §10.1). HTTP 서버를 어디서 돌리고 `_make_progress`(`bot_minimal.py:3734`)의
+   정보를 어떻게 넘길지는 S1 task가 정한다.
+
 ## 12. Owner 결정이 필요한 항목
 
-| # | 결정 | 선택지 | 추천 |
-| --- | --- | --- | --- |
-| D-1 | task-0038의 "자체 UI는 Buzz와 중복" 판단을 재검토할지 | 재검토 후 Core 데몬 방향 채택 / Buzz 중심 유지 | 재검토 후 채택. Buzz는 알림 발행 경로로 남긴다 |
-| D-2 | Console D1(승인 화면 아님)을 개정할지 | S3에서 개정 / 승인은 Discord에만 둠 | S3에서 개정 |
-| D-3 | 감사 기록의 승인 신원 | (가) 역할만 유지 / (나) 기기 id 기록 | (가) |
-| D-4 | 원격 접속 방식과 시점 | Tailscale Serve / SSH 터널 / 하지 않음 | Tailscale Serve, S4에서 읽기 전용부터 |
-| D-5 | Worker 승인 예외의 실행 주체를 데몬으로 넓힐지 | 넓힘 / Discord 봇 한정 유지 | S3에서 넓힘 |
-| D-6 | 전환 기간 Discord 봇의 형태 | (A) 데몬 안 클라이언트 모듈 / (B) 별도 프로세스 | (B). 실패 범위가 나뉜다 |
-| D-7 | 대화 기록의 보존 기간과 삭제 | 기간 지정 / 무기한 + 수동 삭제 | 무기한 + Owner 수동 삭제 |
-| D-8 | 데몬 구현 언어와 HTTP 서버 | Python stdlib(지금 Console 방식) / 외부 패키지(FastAPI 등) | S1은 Python stdlib. 의존성 추가는 별도 결정 |
-| D-9 | `/goal <id> status`의 scope (5.2절, 9절) | `read` / `operate` | `read`. 읽기만 하는 명령이고 모바일 예산 표시에 필요하다. 게이트를 하위 명령 단위로 나눠야 하므로 S2 이후 별도 task |
+상태 칸: "결정됨"은 2026-11-25 Owner 결정(task-0246)이고, "잠정 참고안"은 추천을 참고로만 남긴 것이며 결정
+시점의 단계 task에서 Owner가 정한다.
+
+| # | 결정 | 선택지 | 추천 | 상태 |
+| --- | --- | --- | --- | --- |
+| D-1 | task-0038의 "자체 UI는 Buzz와 중복" 판단을 재검토할지 | 재검토 후 Core 데몬 방향 채택 / Buzz 중심 유지 | 재검토 후 채택. Buzz는 알림 발행 경로로 남긴다 | 결정됨: 채택. task-0038 §6 ②④⑤와 Buzz Phase 2 대기 항목 2건 종결 |
+| D-2 | Console D1(승인 화면 아님)을 개정할지 | S3에서 개정 / 승인은 Discord에만 둠 | S3에서 개정 | 잠정 참고안, S3 |
+| D-3 | 감사 기록의 승인 신원 | (가) 역할만 유지 / (나) 기기 id 기록 | (가) | 결정됨: (가). master-plan 대기 항목도 종결 |
+| D-4 | 원격 접속 방식과 시점 | Tailscale Serve / SSH 터널 / 하지 않음 | Tailscale Serve, S4에서 읽기 전용부터 | 잠정 참고안, S4 |
+| D-5 | Worker 승인 예외의 실행 주체를 데몬으로 넓힐지 | 넓힘 / Discord 봇 한정 유지 | S3에서 넓힘 | 잠정 참고안, S3 |
+| D-6 | 전환 기간 Discord 봇의 형태 | (A) 데몬 안 클라이언트 모듈 / (B) 별도 프로세스 | (B). 실패 범위가 나뉜다 | 잠정 참고안, S3 |
+| D-7 | 대화 기록의 보존 기간과 삭제 | 기간 지정 / 무기한 + 수동 삭제 | 무기한 + Owner 수동 삭제 | 잠정 참고안, S2 |
+| D-8 | 데몬 구현 언어와 HTTP 서버 | Python stdlib(지금 Console 방식) / 외부 패키지(FastAPI 등) | S1은 Python stdlib. 의존성 추가는 별도 결정 | 결정됨: S1은 표준 라이브러리 SSE, WebSocket은 S1에서 만들지 않음 |
+| D-9 | `/goal <id> status`의 scope (5.2절, 9절) | `read` / `operate` | `read`. 읽기만 하는 명령이고 모바일 예산 표시에 필요하다. 게이트를 하위 명령 단위로 나눠야 하므로 S2 이후 별도 task | 잠정 참고안, S2 |
 
 ## 13. 참고한 오픈소스 근거
 
@@ -300,3 +353,17 @@ S1을 첫 slice로 두는 이유: 승인과 실행 경로를 전혀 바꾸지 �
 | OpenClaw | `openclaw/openclaw`, MIT, `4bb99fe9032f0157e1d0d377058e661b68cf8cc3` | Gateway 하나가 세션·채널·상태를 소유하고 모든 화면이 클라이언트인 구조, 첫 프레임 `connect`, 부작용 메서드의 idempotency key, 기기 페어링과 scope, Tailscale Serve (`docs/concepts/architecture.md`, `docs/gateway/tailscale.md`, `docs/gateway/operator-scopes.md`) | LLM auto-review 권한 모드, 공개 노출 |
 | Dodaios | `Dodaios/Dodaios`, MIT, `00bb8c97ba75d0abeb4bec663ffce2ae6aff80c2` | 앱 종료 시 headless 서비스 유지(`docs/background-service.md`), 5분 1회용 페어링 코드와 token 해시 저장(`docs/mobile-companion.md`), 비루프백 바인드 시 키 필수, 미션 이벤트 append 로그(`dodaios/missions/missions_schema.sql`) | 낙관적 실행, bypass 승인 모드, 메모리상 예산 |
 | OpenJarvis | `open-jarvis/OpenJarvis`, Apache-2.0, `ae36ac97e9adcd55e8cf6e98b6274948ab28134c` | 비루프백 바인드 시 API 키 필수(`src/openjarvis/server/auth_middleware.py`), 승인 큐 API, 로컬 엔진 추상화(후속 로컬 LLM 검토용) | 학습형 라우터, 자동 모델 선택 |
+
+## 14. Owner 결정 기록 (task-0246)
+
+2026-11-25 Owner가 D-1·D-3·D-8을 정했다. 결정 원문은
+`memory/tasks/task-0246-core-daemon-owner-decisions-record.md`의 "Owner 결정 (원문, D-1·D-3·D-8)"과
+"Owner 결정 (원문, task 등록 승인)" 절에 있다.
+
+| 결정 | 내용 | 이 문서에서 바꾼 곳 |
+| --- | --- | --- |
+| D-1 | 장기 구조를 독립 Core 데몬 중심으로 바꾼다. PC·Web·모바일 앱은 클라이언트, Discord는 전환 기간의 클라이언트이자 선택적 보조 인터페이스, Buzz는 기존 선택적 알림 경로다. task-0038 §6 ②④⑤와 Buzz Phase 2 대기 항목(Codex/agy bridge 확장, bridge/relay supervisor 도입)을 종결했다. task-0038의 판단과 기록은 지우지 않는다 | 12절 상태 칸, 11절 S2 선행 조건, 11절 S1 선행 조건(D-1 결정 완료 표시), 11절 표 아래 잠금 유지 문장, 10절 master-plan Current reason 행 |
+| D-3 | 감사 기록은 역할만 남긴다. master-plan의 승인자 ID 대기 항목을 닫았다 | 6.2, 10절 감사 스키마 행, 11절 S3 선행 조건, 12절 상태 칸 |
+| D-8 | S1 이벤트 전달은 표준 라이브러리 SSE다. WebSocket은 S1에서 만들지 않는다 | 1절 표, 4.1, 4.2, 4.3, 4.5(새로 둠), 11절 S1 행과 11.1(새로 둠), 12절 상태 칸 |
+
+D-2·D-4·D-5·D-6·D-7·D-9는 잠정 참고안이다. 이 결정들은 master-plan의 잠긴 기능을 풀지 않는다.
