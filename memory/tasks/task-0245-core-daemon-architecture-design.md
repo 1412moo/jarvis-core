@@ -2,11 +2,12 @@
 
 - id: `task-0245-core-daemon-architecture-design`
 - title: `Jarvis Core 데몬 전환 설계 (앱·Web UI·모바일·Discord 공통 core, 설계 문서만)`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-25 07:24 UTC`
-- updated_at: `2026-11-25 09:05 UTC`
+- updated_at: `2026-11-25 10:00 UTC`
 - summary: `Discord 봇 프로세스가 품고 있는 명령 처리와 Worker 실행을 독립 Core 데몬으로 옮기고 자체 앱·Web UI·모바일·Discord를 그 클라이언트로 두는 구조를 설계 문서 하나로 정리한다. 코드와 기준 문서는 바꾸지 않고, 기준 문서 변경은 제안으로만 남긴다. Owner 범위 승인 뒤 설계 문서를 작성했고 Reviewer와 QA를 거친다.`
+- completion_evidence: `candidate 3c6ebf7322af07f025e7b50a979902c5991e46b6 (repair 1): Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, summary quotes, SOP validator, no-secrets, Console self-test and smoke, intake smoke, Discord self-check suite, Radar and Studyroom smoke); Owner final approval`
 - source_command: `Owner 지시: Core 데몬 전환 설계 task 등록안 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -134,6 +135,8 @@ self-review 수정 뒤 같은 검사를 다시 돌린 결과는 Self-review 절�
 | A6 | 완료 조건 (등록 시점) | "현재 코드에 관한 서술은 모두 기준 HEAD에서 확인한 파일과 줄을 근거로 든다." | "기준 HEAD"는 등록 시점 `50cb38f`가 아니라 설계를 쓴 baseline `77e4190`으로 읽었다. 두 커밋 사이에는 이 기록만 더해졌다. 줄 번호는 baseline에서 대조했고 self-review가 찾은 어긋남은 고쳤다 |
 | A7 | 완료 조건 (등록 시점) | "미결정 항목은 Owner 결정 목록으로 분리돼 있다." | 12절 D-1~D-9에 모았다 |
 | A8 | 완료 조건 (등록 시점) | "수동 SOP(사전 점검 → self-review → Reviewer → QA)를 통과한다." | 사전 점검과 self-review는 끝났다. Reviewer와 QA는 candidate 뒤에 한다 |
+| A9 | Owner 결정 (원문, 최종 승인) | "task-0245를 최종 승인할까요?" | A10 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A10 | Owner 결정 (원문, 최종 승인) | "승인" | 최종 승인. DONE 처리와 main ff-only 반영을 한다. master-plan·history 변경, push, 봇 재시작은 포함하지 않는다 |
 
 ## Self-review
 
@@ -177,3 +180,30 @@ Reviewer가 미확인으로 남긴 항목 가운데 `50cb38f`..`77e4190` 차이(
 | `git diff --cached --check` | 출력 없음 |
 | `scripts/check_no_secrets.py` | PASS |
 | `scripts/validate_multi_agent_sop.py` | negative_failures=0, PASS |
+
+## Reviewer 2차 (candidate `3c6ebf7322af07f025e7b50a979902c5991e46b6`)
+
+verdict PASS, findings 없음. 이 절부터는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다. Reviewer는 self_deviations 5건을 스스로 보고했다: 허용 형식 밖의 `git grep -i` 3건과 `\|` 대안 패턴 2건이다. 모두 candidate hash에 묶인 읽기 전용 grep이었고 판정은 허용 형식의 다른 명령 결과로도 뒷받침된다. Reviewer unverified 가운데 사전 점검 실행 결과는 아래 QA에서 실행해 확인했다. A6 근거(`50cb38f`..`77e4190`)는 Manager가 repair 때 `git diff --name-status`로 확인했다. 13절 외부 근거, Start 실행, 봇·push 미실행은 git으로 확인할 수 없는 항목이다.
+
+## QA 결과 (candidate `3c6ebf7322af07f025e7b50a979902c5991e46b6`)
+
+- 저장소 밖 새 detached worktree를 candidate에 두고 돌렸다. HEAD = candidate, 실행 전 작업 트리 깨끗(ignored 포함), baseline 대비 변경 파일 2개(owned 행 안), `jarvis.bat` 트리에 없음.
+- `git diff --check` 통과, 사전 점검 `--require-quotes` PASS, `check_summary_quotes` ALL_QUOTED, SOP validator PASS, `check_no_secrets.py` PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0.
+- 문서만 바뀐 task라 Worker smoke와 Research Council smoke는 가장 가벼운 충분한 방법에서 뺐다.
+- 실행 뒤 QA worktree에 새 파일(ignored 포함)이 없었고 worktree를 지웠다.
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(결과물 자체가 문서다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0245를 최종 승인할까요?
+
+[Owner 답]
+승인
+```
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence(Preview 확인 뒤 Confirm)로 completion_evidence를 남기고, Console Complete Preview(DOING → DONE)를 확인한 뒤 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않고 worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. `docs/master-plan.md`와 `docs/master-plan-history.md`는 바꾸지 않았다. push와 봇 재시작은 하지 않는다.
