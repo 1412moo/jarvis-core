@@ -3534,6 +3534,9 @@ def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
         "a reserve whose amount is not its stage's": dict(reserve, seq=len(lines) + 1, call_id="e" * 32, amount_cents=1),
         "a reserve whose stage is a list": dict(reserve, seq=len(lines) + 1, call_id="d" * 32, stage=["worker"]),
         "an event that is a list": dict(reserve, seq=len(lines) + 1, call_id="c" * 32, event=["reserve"]),
+        # task-0244 repair 2: a reserve amount that equals the reserve but is not integer cents.
+        "a reserve whose amount is a float": dict(reserve, seq=len(lines) + 1, call_id="b" * 32,
+                                                 amount_cents=float(reserve["amount_cents"])),
     }
     states = {}
     for name, extra in bad.items():

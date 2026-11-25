@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-24 04:49 UTC`
-- updated_at: `2026-11-25 05:30 UTC`
+- updated_at: `2026-11-25 05:49 UTC`
 - summary: `목표 예산 통제 2단계. 목표 task 실행의 Worker·Reviewer·읽기 전용 보고 호출마다 직전에 예산 장부에 예약(reserve)을, 끝나면 정산(settle, usage_logged 포함)을 남기고, 매 호출 직전에 장부와 실제 사용량 기록을 다시 읽어 예산 부족, 사용량 기록 실패, 미정산 예약, 사용량 기록 불일치가 있으면 호출을 막는다. 차단은 새 실행과 봇 재시작 뒤에도 유지되고 자동 복구는 없다. 실행 전 차단(_run_go), /work, 팀장 호출, 사용량 기록 형식은 바꾸지 않는다.`
 - source_command: `Owner 지시: 목표 예산 2단계 task 등록안 승인 (Claude Code 세션)`
 
@@ -24,7 +24,7 @@
 | 항목 | 값 |
 | --- | --- |
 | baseline | `b1a34a41a35555156b89af311d43f81ef0fa3e7c` (구현 시작 시점 main HEAD, 등록 커밋. origin/main보다 1커밋 앞, 미push) |
-| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=1` (SOP §5 기본값, repair 1 뒤) |
+| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=2`(Owner 결정, A29), `repair_count=2` |
 | 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0244-goal-budget-calls`, 브랜치 `work/task-0244-goal-budget-calls`. main 체크아웃은 그대로 둔다 |
 
 ## Owner 결정 (원문, 구현 범위 승인)
@@ -42,6 +42,18 @@ task-0244 구현을 이 범위로 시작할까요?
 ## Start
 
 main 체크아웃에서 baseline에 worktree와 브랜치를 만들고, worktree에서 Console 모듈의 Start Preview(`preview_task_transition`, TODO → DOING, 실행 없음)를 확인한 뒤 `START TASK`로 Confirm(`confirm_task_transition`)했다. 서버는 띄우지 않았다. 그 뒤 summary에서 등록 단계 문장을 빼고 본문을 적었다.
+
+## Owner 결정 (원문, repair 예산 증액)
+
+```text
+[Manager 질문]
+repair 예산을 1회 늘려 정수 검사를 고칠까요?
+
+[Owner 답]
+예산 늘려 고쳐
+```
+
+질문 바로 앞의 보고는 repair 1 candidate `49274f2`의 Reviewer minor 지적 1건(repair 1이 reserve 금액 검사를 단계 예약액과의 비교로 바꾸면서 정수 확인이 빠져 `60.0` 같은 소수 금액이 읽히고, status의 금액 표시가 그런 값에서 오류를 낼 수 있음)과 repair 예산(1회) 소진을 알리고, 예산을 늘리면 정수 확인과 smoke 사례 하나만 더하며 다른 코드는 바꾸지 않는다고 제안했다.
 
 ## Owner 결정 (원문, task 등록 승인)
 
@@ -124,7 +136,12 @@ task 등록 승인해
 | A20 | Owner 결정 (원문, 2단계 정책) | "다만 기존 사용량 기록 형식에 호출 ID가 없으므로 완벽한 개별 호출 대조는 아닙니다." | 개수만 비교한다 |
 | A21 | Owner 결정 (원문, 2단계 정책) | "이 한계는 문서에 명시해야 합니다." | SOP 호출별 예산 문단, `usage_log_check` docstring, 이 기록의 범위안 B와 예상 위험에 적었다 |
 | A24 | Owner 결정 (원문, task 등록 승인) | "질문 바로 앞의 보고는 사용량 기록 대조 조건을 "첫 예약 이후 이 목표의 Worker·Reviewer 사용량 줄 수가 usage_logged=true 정산 수와 정확히 같을 때만 통과"로 바꾸고, 호출 id가 없어 개수만 비교한다는 한계를 문서에 적겠다고 한 2단계 등록안 보완본이었다. 등록 승인을 받으면 task 기록만 만들고 구현은 별도의 범위 승인 뒤에 시작한다고 했다." | 등록 승인이 묶인 조건은 정확한 개수 대조와 개수만 비교한다는 한계의 문서화다. 충족은 A19~A21. 구현은 A4의 범위 승인 뒤에 시작했다(repair 1) |
-| A25 | Owner 결정 (원문, 2단계 정책) | "이전에 확정한 목표 예산 정책(task-0243 기록의 "Owner 결정 (원문, 목표 예산 정책)" 블록: 호출 사이 검사, 이미 시작한 호출은 완료, reserve/settle 기준 사용액, Worker $0.60·Reviewer $0.35, timeout·비용 미확정은 예약액 확정, 사용량 기록 실패 시 다음 호출 차단, 자동 재개 없음, 우회 명령 없음, `/work` 제외)은 그대로 적용한다." | 항목별 충족(repair 1): 호출 사이 검사는 `_gated_call`이 세 호출 함수에서 호출 직전에 `before`를 부른다. 이미 시작한 호출은 끝까지 두며 `before`는 다음 호출 전에만 돈다. 사용액은 `spent_cents`(정산 확정액 + 정산 없는 예약)다. 예약액은 `RESERVE_CENTS`(worker 60, reviewer 35)이고 reserve 줄은 그 금액이어야 읽힌다(repair 1). timeout·비용 미확정·예외는 `charge_for`가 예약액으로 확정한다. 사용량 기록 실패는 다음 호출을 막는다(A8). 증액은 아무것도 실행하지 않는다(smoke "a raise starts nothing by itself"). 우회 명령은 없다. `/work`에는 gate가 없다(`_run_worker_job`, 목표 지시 묶음이 있을 때만) |
+| A25 | Owner 결정 (원문, 2단계 정책) | "이전에 확정한 목표 예산 정책(task-0243 기록의 "Owner 결정 (원문, 목표 예산 정책)" 블록: 호출 사이 검사, 이미 시작한 호출은 완료, reserve/settle 기준 사용액, Worker $0.60·Reviewer $0.35, timeout·비용 미확정은 예약액 확정, 사용량 기록 실패 시 다음 호출 차단, 자동 재개 없음, 우회 명령 없음, `/work` 제외)은 그대로 적용한다." | 항목별 충족(repair 1): 호출 사이 검사는 `_gated_call`이 세 호출 함수에서 호출 직전에 `before`를 부른다. 이미 시작한 호출은 끝까지 두며 `before`는 다음 호출 전에만 돈다. 사용액은 `spent_cents`(정산 확정액 + 정산 없는 예약)다. 예약액은 `RESERVE_CENTS`(worker 60, reviewer 35)이고 reserve 줄은 그 금액의 정수 센트여야 읽힌다(repair 1, 정수 확인은 repair 2). timeout·비용 미확정·예외는 `charge_for`가 예약액으로 확정한다. 사용량 기록 실패는 다음 호출을 막는다(A8). 증액은 아무것도 실행하지 않는다(smoke "a raise starts nothing by itself"). 우회 명령은 없다. `/work`에는 gate가 없다(`_run_worker_job`, 목표 지시 묶음이 있을 때만) |
+| A26 | Owner 결정 (원문, repair 예산 증액) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A27 | Owner 결정 (원문, repair 예산 증액) | "repair 예산을 1회 늘려 정수 검사를 고칠까요?" | A29 답의 질문. 대상은 repair 1 candidate의 Reviewer 지적(reserve 금액의 정수 확인 누락) |
+| A28 | Owner 결정 (원문, repair 예산 증액) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A29 | Owner 결정 (원문, repair 예산 증액) | "예산 늘려 고쳐" | `repair_budget`을 2로 늘린다 |
+| A30 | Owner 결정 (원문, repair 예산 증액) | "질문 바로 앞의 보고는 repair 1 candidate `49274f2`의 Reviewer minor 지적 1건(repair 1이 reserve 금액 검사를 단계 예약액과의 비교로 바꾸면서 정수 확인이 빠져 `60.0` 같은 소수 금액이 읽히고, status의 금액 표시가 그런 값에서 오류를 낼 수 있음)과 repair 예산(1회) 소진을 알리고, 예산을 늘리면 정수 확인과 smoke 사례 하나만 더하며 다른 코드는 바꾸지 않는다고 제안했다." | repair 2는 `goal_budget._line_error`의 reserve 금액 정수 확인(bool 제외)과 smoke 손상 사례 하나(소수 금액), 그리고 이 기록(이 블록, A26~A30, A25의 정수 언급, Reviewer 절, Repair 2 절, 기준선 budget 행, updated_at)만 바꿨다 |
 
 ## 범위안 (등록 시점, 구현 범위 승인으로 확정)
 
@@ -266,3 +283,17 @@ FINDINGS(major 1, minor 3), self_deviations 없음.
 - 이 기록: A24·A25, 기준선 budget 행, 이 절과 Reviewer 절, updated_at.
 - `repair_budget=1`, `repair_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
 - repair 뒤 Worker smoke `total=958 failed=0`(새 손상 사례 3개는 기존 손상 검사 하나에 들어감, 같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로), discord-intake smoke rc=0, Discord `--self-check-suite` 두 번 rc=0, preflight `--require-quotes` PASS. 그 전의 self-check 두 번 rc=1은 이 기록의 `updated_at` 자리표시자를 채우기 전에 돌린 것이었다(위 Self-review 절의 같은 원인).
+
+## Reviewer (candidate `49274f2f75c320c5b747ca6c8927129206cab46b`)
+
+FINDINGS(minor 1), self_deviations 없음.
+
+1. repair 1이 reserve 금액 검사를 `_cents(...)`(정수만)에서 `amount != RESERVE_CENTS[stage]`로 바꾸면서 정수 확인이 빠져, `60.0`·`35.0` 같은 소수 금액이 읽혔다. 그 값은 사용액과 예약액 초과 합계로 이어지고 `format_cents`(`:02d`)가 그런 값에서 오류를 낸다. 등록 설계와 Owner 결정 1은 정수 센트다. 처리: repair 예산이 소진되어 Owner에게 물었고 Owner가 "예산 늘려 고쳐"로 답했다(위 repair 예산 증액 블록, A26~A30). repair 2에서 고쳤다.
+
+## Repair 2
+
+- `goal_budget.py`: reserve의 `amount_cents`가 정수(bool 제외)이고 단계 예약액과 같아야 읽힌다.
+- `run_smoke_tests.py`: 기존 손상 검사에 소수 금액 reserve 사례 하나를 더했다.
+- 이 기록: repair 예산 증액 블록과 A26~A30, A25의 정수 언급, 이 절과 Reviewer 절, 기준선 budget 행, updated_at.
+- `repair_budget=2`(Owner 결정), `repair_count=2`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+- repair 뒤 Worker smoke `total=958 failed=0`(소수 금액 사례는 기존 손상 검사 하나에 들어감, 같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로), discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, SOP validator PASS, preflight `--require-quotes` PASS.

@@ -241,7 +241,8 @@ def _line_error(entry: object, seq: int, goal_id: str, budget: int | None, calls
             return "stage"
         # task-0244 repair 1: a reserve holds exactly its stage's fixed amount.
         amount = entry["amount_cents"]
-        if isinstance(amount, bool) or amount != RESERVE_CENTS[entry["stage"]]:
+        # task-0244 repair 2: integer cents only (60.0 equals 60 but is not cents).
+        if not isinstance(amount, int) or isinstance(amount, bool) or amount != RESERVE_CENTS[entry["stage"]]:
             return "amount"
         return ""
     if event == "settle":
