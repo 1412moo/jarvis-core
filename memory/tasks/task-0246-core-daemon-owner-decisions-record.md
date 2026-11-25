@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-25 11:53 UTC`
-- updated_at: `2026-11-25 13:20 UTC`
+- updated_at: `2026-11-25 13:50 UTC`
 - summary: `task-0245 설계의 Owner 결정 D-1(Core 데몬 방향 채택, task-0038 §6 ②④⑤ 종결), D-3(감사 기록은 역할만), D-8(S1은 표준 라이브러리 SSE)과 Buzz Phase 2 대기 항목 종결, Manager reporting next package ID 변경을 master-plan과 설계 문서에 반영한다. 코드·감사 스키마·테스트는 바꾸지 않는다. Owner 범위 승인 뒤 문서를 수정했고 Reviewer와 QA를 거친다.`
 - source_command: `Owner 지시: task-0246 등록 승인 (Claude Code 세션)`
 
@@ -214,6 +214,14 @@ Owner가 `/jarvis-self-review task-0246-core-daemon-owner-decisions-record afa55
 | 5 | 14절 D-1 행의 바뀐 곳 목록에 11절 S1 선행 조건과 잠금 유지 문장이 빠짐 | 고침. 두 곳을 더했다 |
 | 6 | 10절의 master-plan Current reason 행과 감사 스키마 행이 끝났는데 앞으로 할 일처럼 남음. 머리말·14절에 10절 누락 | 고침. 두 행 시점 칸에 "완료(task-0246)"와 "(가) 결정, 변경 없음(task-0246)"을 적고, 10절 제목 아래에 "이번 task"가 task-0245라는 한 줄을 더했다. 머리말과 14절(D-1·D-3 행)에 10절을 더했다 |
 | 7 | master-plan `현재 결정 필요`의 닫힌 항목 번호 ①~④가 task-0038 §6 단계 번호와 겹침 | 고침. 목록 번호를 (1)~(4)로 바꿨다. §6 단계 번호 ②④⑤·③은 그대로다 |
+
+## Reviewer 1차 (candidate `48a65e43a7a0bc92258d493b6730e2c36480601d`)
+
+- 첫 호출: FINDINGS, minor 4건. 4건 모두 candidate가 아니라 Manager의 호출문 점검 목록이 범위 승인 조건 일부(등록된 완료 조건, Reviewer와 QA까지, 제외 목록 전체, 보고 후 대기)를 빠뜨렸다는 지적이었다. source 변경 없이 호출문을 고쳐 같은 candidate로 다시 실행했다(retry 1회, retry_budget=1 소진).
+- retry 호출: FINDINGS, minor 2건.
+  1. 설계 문서 4.5의 "패키지 설치는 즉시 escalation 대상이다"는 근거가 틀림. AGENTS.md와 SOP §6의 즉시 escalation 목록에 패키지 설치는 없다. 고침: "외부 패키지를 들이는 일은 별도 Owner 결정이 필요하다(12절 D-8 추천: 의존성 추가는 별도 결정)"로 바꿨다.
+  2. master-plan `현재 결정 필요`의 "③승인 게시 흐름 인바운드는 처음부터 범위 밖이었다"가 history(2026-09-03 항목, "Owner 결정으로 범위 밖")와 §2 Approval note에 어긋남. 고침: "Owner 결정으로 범위 밖이라 결정 대상이 아니다(task-0050)"로 바꿨다.
+- 위 두 수정은 source를 바꾸는 repair다. repair_count 0 → 1(repair_budget=1 소진). 새 candidate에 Reviewer와 QA를 다시 실행한다.
 
 ## Manager 요약
 
