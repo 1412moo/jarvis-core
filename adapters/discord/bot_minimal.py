@@ -2315,6 +2315,28 @@ GOAL_BUDGET_REASON_LABELS = {
 }
 
 
+# task-0244: why a goal task's AI call did not start, as the run's failure reply says it.
+GOAL_CALL_STOP_LABELS = {
+    "goal_budget_exhausted": ("목표 예산이 이번 호출의 예약액보다 적게 남아 다음 AI 호출을 하지 않았습니다. 이미 끝난 호출의 결과는 남아 있습니다. "
+                              "`/goal {goal_id} budget <지금보다 큰 총액>`으로 올린 뒤 아래 명령으로 이어가세요(자동으로 다시 시작하지 않습니다)"),
+    "goal_budget_busy": "예산 장부를 다른 명령이 5초 넘게 쓰고 있어 AI 호출을 하지 않았습니다. 잠시 뒤 아래 명령으로 다시 보내세요",
+    "goal_budget_required": "이 목표에 예산이 없어 AI 호출을 하지 않았습니다. `/goal {goal_id} budget <USD>`로 정한 뒤 아래 명령으로 다시 보내세요",
+    "goal_budget_ledger_invalid": "예산 장부를 읽을 수 없어 AI 호출을 하지 않았습니다. 자동으로 고치지 않습니다 · Owner 판단 필요",
+    "goal_budget_ledger_write_failed": "예산 장부에 호출 예약을 기록하지 못해 AI 호출을 하지 않았습니다 · Owner 판단 필요",
+    "goal_budget_usage_log_failed": "앞선 AI 호출의 사용량 기록이 실패해 이 목표의 AI 호출을 막았습니다. 새 실행과 봇 재시작 뒤에도 막힙니다 · 자동 복구 없음 · Owner 판단 필요",
+    "goal_budget_unsettled_call": "정산되지 않은 호출 예약이 남아 이 목표의 AI 호출을 막았습니다(그 예약액은 사용액에 들어갑니다) · 자동 복구 없음 · Owner 판단 필요",
+    "goal_budget_usage_unverified": "사용량 기록과 예산 장부가 맞는지 확인할 수 없어 이 목표의 AI 호출을 막았습니다 · 자동 복구 없음 · Owner 판단 필요",
+    "goal_budget_stage_unknown": "예약액이 정해지지 않은 단계의 호출이라 하지 않았습니다 · Owner 판단 필요",
+}
+# task-0244: the stops that wait for the Owner, with no command that makes an AI call offered. Four are
+# read back from the ledger or the usage log and hold for every new run (ledger_invalid,
+# usage_log_failed, unsettled_call, usage_unverified); a reserve whose write could not be confirmed
+# (ledger_write_failed) holds too when its line landed (an open reserve), and stage_unknown is a code-side check.
+GOAL_CALL_BLOCKS = frozenset({"goal_budget_ledger_invalid", "goal_budget_ledger_write_failed",
+                              "goal_budget_usage_log_failed", "goal_budget_unsettled_call",
+                              "goal_budget_usage_unverified", "goal_budget_stage_unknown"})
+
+
 def _format_goal_budget_error(result: dict[str, Any]) -> str:
     reason = str(result.get("reason") or "")
     lines = [f"❌ error: `{reason}`",
@@ -2659,7 +2681,12 @@ def _run_goal_status(goal_id: str) -> dict[str, Any]:
                     for entry in ledger.budget_events[-GOAL_BUDGET_HISTORY_LINES:]],
         "approval": approval,
     }
-    result["next"] = _goal_budget_next(goal_id, str(result["next"]), approved, ledger.state, approval)
+    if ledger.state == "ok":
+        # task-0244: what the goal's AI calls spent, and whether a new call would be blocked.
+        block, block_detail = goal_budget.call_block(ledger, claude_worker.USAGE_LOG)
+        result["budget"].update(spend=goal_budget.spend_summary(ledger), block=block, block_detail=block_detail)
+    result["next"] = _goal_budget_next(goal_id, str(result["next"]), approved, ledger.state, approval,
+                                       str(result["budget"].get("block") or ""))
     return result
 
 
@@ -2668,10 +2695,22 @@ GOAL_BUDGET_HISTORY_LINES = 5
 GOAL_APPROVAL_CHANGE_LABELS = {"budget_cents": "예산", "plan_sha256": "계획 hash", "policy_version": "판정 버전"}
 
 
-def _goal_budget_next(goal_id: str, next_command: str, approved: bool, ledger_state: str, approval: dict[str, Any]) -> str:
+def _goal_budget_next(goal_id: str, next_command: str, approved: bool, ledger_state: str, approval: dict[str, Any],
+                      block: str = "") -> str:
     """task-0243: the next command once the budget is taken into account. A partial or mismatched
-    approval, or an approval record whose conditions changed, leaves no command: the Owner decides."""
+    approval, or an approval record whose conditions changed, leaves no command: the Owner decides.
+    task-0244: so does a block of the goal's AI calls, for a command that would make one (accept and
+    reject make none and are still offered). A ledger that cannot be read is such a block; an approved
+    goal without a ledger is pointed to the budget command first, since its calls need one."""
 
+    makes_call = next_command.startswith("`/go ") and "accept" not in next_command
+    if makes_call and ledger_state in ("corrupt", "unreadable"):
+        block = block or "goal_budget_ledger_invalid"
+    if makes_call and ledger_state == "missing" and approved:
+        return (f"`/goal {goal_id} budget <USD>` (이 목표에 예산이 없어 AI 호출이 막힙니다. 정한 뒤 "
+                f"{next_command})")
+    if block and makes_call:
+        return "바로 보낼 명령이 없습니다 (이 목표의 AI 호출이 막혀 있습니다 · 자동 복구 없음 · Owner 판단 필요)"
     state = approval.get("state")
     if state in ("partial", "mismatch"):
         return "바로 보낼 명령이 없습니다 (승인 기록과 task 기록이 어긋납니다 · Owner 판단 필요, 자동으로 다시 만들지 않습니다)"
@@ -2695,8 +2734,18 @@ def _goal_budget_lines(result: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     state = budget.get("state")
     if state == "ok":
-        lines.append(f"- 예산: {goal_budget.format_cents(int(budget['budget_cents']))} (지정·증액 {budget.get('changes')}회) · "
-                     "장부 기준 사용 $0.00 · 호출별 예산 통제는 아직 적용 전 · 팀장 계획 비용은 예산에서 제외")
+        spend = budget.get("spend") or {}
+        cents = goal_budget.format_cents
+        over = f" · 예약액 초과 {cents(int(spend['over_reserve_cents']))}" if spend.get("over_reserve_cents") else ""
+        lines.append(f"- 예산: {cents(int(budget['budget_cents']))} (지정·증액 {budget.get('changes')}회) · "
+                     f"사용 {cents(int(spend.get('spent_cents', 0)))}(정산 {spend.get('settled_calls', 0)}회 "
+                     f"{cents(int(spend.get('settled_cents', 0)))}, 미확정 {spend.get('unsettled_calls', 0)}회 "
+                     f"{cents(int(spend.get('unsettled_cents', 0)))}){over} · 남음 {cents(max(0, int(spend.get('left_cents', 0))))} · "
+                     "팀장 계획 비용은 예산에서 제외")
+        if budget.get("block"):
+            lines.append(f"⚠️ AI 호출 차단: `{_discord_safe(str(budget['block']))}`"
+                         + (f" ({_discord_safe(str(budget.get('block_detail') or ''))})" if budget.get("block_detail") else "")
+                         + " · 자동 복구 없음 · Owner 판단 필요")
         parts = []
         for entry in budget.get("history") or []:
             at = str(entry.get("at") or "").replace("T", " ")[:16]
@@ -3539,6 +3588,13 @@ def _run_worker_job(
         )
         return applied, reason
 
+    # task-0244: a goal task's AI calls go through its budget ledger; accept makes no call and a task
+    # without a goal brief (/work) runs as before.
+    call_gate = (
+        goal_budget.RunGate(GOAL_BUDGET_DIR, goal_brief.goal_id, task_id, REPO_ROOT, claude_worker.USAGE_LOG)
+        if goal_brief is not None and not accept else None
+    )
+    gate_kwargs = {"call_gate": call_gate} if call_gate is not None else {}
     try:
         if accept:
             task_file = REPO_ROOT / "memory" / "tasks" / f"{task_id}.md"
@@ -3566,6 +3622,7 @@ def _run_worker_job(
                 work_kind=work_kind,
                 progress=progress,
                 goal_brief=goal_brief,
+                **gate_kwargs,
             )
         elif mode == "recheck":
             task_file = REPO_ROOT / "memory" / "tasks" / f"{task_id}.md"
@@ -3579,6 +3636,7 @@ def _run_worker_job(
                 work_kind=work_kind,
                 progress=progress,
                 goal_brief=goal_brief,
+                **gate_kwargs,
             )
         elif read_only:
             outcome = claude_worker.run_report(
@@ -3588,6 +3646,7 @@ def _run_worker_job(
                 record_result=record,
                 progress=progress,
                 goal_brief=goal_brief,
+                **gate_kwargs,
             )
         else:
             outcome = claude_worker.run_pipeline(
@@ -3601,10 +3660,14 @@ def _run_worker_job(
                 work_kind=work_kind,
                 progress=progress,
                 goal_brief=goal_brief,
+                **gate_kwargs,
             )
     finally:
         _release_worker_locks()
     payload = {"result_type": "work_result", **outcome.to_dict()}
+    if goal_brief is not None:
+        # task-0244: the goal of a goal task, for the budget lines of the reply.
+        payload["goal_id"] = goal_brief.goal_id
     if accept or mode:
         payload["audit_error"] = audit_errors[-1] if audit_errors else None
         payload["final_review"] = accept_status == "NEEDS_APPROVAL" and not accept_owner_review
@@ -4205,6 +4268,10 @@ def _format_work_reply(result: dict[str, Any]) -> str:
     detail = str(result.get("detail") or "")[:300]
     if detail:
         lines.append(f"- 상세: {detail}")
+    stop = str(result.get("reason") or "")
+    if stop in GOAL_CALL_STOP_LABELS:
+        # task-0244: a goal task's AI call stopped by its budget ledger, before the call started.
+        lines.append("- " + GOAL_CALL_STOP_LABELS[stop].replace("{goal_id}", str(result.get("goal_id") or "<goal-id>")))
     if result.get("candidate"):
         shown = ", ".join(str(c)[:7] for c in (result.get("candidates") or [result.get("candidate")]))
         lines.append(f"- candidate: {shown} (브랜치 {result.get('branch')} 보존, 자동 repair {result.get('repairs', 0)}회)")
@@ -4274,6 +4341,18 @@ def _format_work_reply(result: dict[str, Any]) -> str:
             + ("" if result.get("reason") == "revise_empty_change_set" else f"`/go {task_id} resume` 이 시도에서 이어가기 · ")
             + f"{accept}`/status {task_id}` 상태 확인 · 직접 개입(worktree {result.get('worktree')})"
         )
+    if stop in GOAL_CALL_BLOCKS and lines[-1].startswith("다음 선택지:"):
+        # task-0244: these stops need the Owner, so no command that makes an AI call is offered;
+        # recovery is the Owner's separate decision. A task still waiting for its final approval
+        # (a blocked recheck) keeps accept and reject, which make no AI call.
+        if result.get("final_review") and not result.get("accept_blocked"):
+            lines[-1] = (f"다음 선택지: AI 호출이 없는 `/go {task_id} accept` 최종 승인 · `/go {task_id} reject` 거절만 "
+                         f"보냅니다(recheck·revise는 막힘, 자동 복구 없음 · Owner 판단 필요) · `/status {task_id}` 상태 확인")
+        elif result.get("final_review"):
+            lines[-1] = (f"다음 선택지: `/go {task_id} reject` 거절만 보냅니다(recheck·revise는 막힘, 자동 복구 없음 · "
+                         f"Owner 판단 필요) · `/status {task_id}` 상태 확인")
+        else:
+            lines[-1] = f"다음 선택지: 없음 (자동 복구 없음 · Owner 판단 필요) · `/status {task_id}` 상태 확인"
     if pending_at >= 0:
         # task-0150: the same pending rule the pipeline stopped on, never a copy of it.
         pending = claude_worker.unverified_pending(list(result.get("reviewer_unverified") or []))

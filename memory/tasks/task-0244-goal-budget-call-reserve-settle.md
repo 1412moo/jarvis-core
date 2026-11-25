@@ -2,11 +2,11 @@
 
 - id: `task-0244-goal-budget-call-reserve-settle`
 - title: `Goal budget call reserve, settle and block between calls (goal budget stage 2)`
-- status: `TODO`
+- status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-24 04:49 UTC`
-- updated_at: `2026-11-24 04:49 UTC`
-- summary: `목표 예산 통제 2단계. 목표 task 실행의 Worker·Reviewer·읽기 전용 보고 호출마다 직전에 예산 장부에 예약(reserve)을, 끝나면 정산(settle, usage_logged 포함)을 남기고, 매 호출 직전에 장부와 실제 사용량 기록을 다시 읽어 예산 부족, 사용량 기록 실패, 미정산 예약, 사용량 기록 불일치가 있으면 호출을 막는다. 차단은 새 실행과 봇 재시작 뒤에도 유지되고 자동 복구는 없다. 실행 전 차단(_run_go), /work, 팀장 호출, 사용량 기록 형식은 바꾸지 않는다. 지금은 TODO 등록만 했고 구현은 별도의 범위 승인 뒤에 시작한다.`
+- updated_at: `2026-11-25 05:10 UTC`
+- summary: `목표 예산 통제 2단계. 목표 task 실행의 Worker·Reviewer·읽기 전용 보고 호출마다 직전에 예산 장부에 예약(reserve)을, 끝나면 정산(settle, usage_logged 포함)을 남기고, 매 호출 직전에 장부와 실제 사용량 기록을 다시 읽어 예산 부족, 사용량 기록 실패, 미정산 예약, 사용량 기록 불일치가 있으면 호출을 막는다. 차단은 새 실행과 봇 재시작 뒤에도 유지되고 자동 복구는 없다. 실행 전 차단(_run_go), /work, 팀장 호출, 사용량 기록 형식은 바꾸지 않는다.`
 - source_command: `Owner 지시: 목표 예산 2단계 task 등록안 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -18,6 +18,30 @@
 | 중복 task | `memory/tasks/`에서 `reserve/settle`, `goal_budget_unsettled`, `usage_logged`를 검색해 task-0243 기록(비범위로 언급) 외에는 없음 |
 | 대기 중인 Worker task | `NEEDS_APPROVAL` 상태 task 없음 |
 | 승인 범위 | TODO 등록만. 구현, 브랜치·worktree, Start, 봇 재시작, push는 승인되지 않았다 |
+
+## 기준선
+
+| 항목 | 값 |
+| --- | --- |
+| baseline | `b1a34a41a35555156b89af311d43f81ef0fa3e7c` (구현 시작 시점 main HEAD, 등록 커밋. origin/main보다 1커밋 앞, 미push) |
+| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=0` (SOP §5 기본값) |
+| 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0244-goal-budget-calls`, 브랜치 `work/task-0244-goal-budget-calls`. main 체크아웃은 그대로 둔다 |
+
+## Owner 결정 (원문, 구현 범위 승인)
+
+```text
+[Manager 질문]
+task-0244 구현을 이 범위로 시작할까요?
+
+[Owner 답]
+범위 승인, 진행해
+```
+
+질문 바로 앞의 보고는 task-0244를 TODO로 등록하고 main에 로컬 커밋 `b1a34a4`로 남겼다고 알렸고, 구현은 이 기록의 범위안(A~F, owned·deny 행, 테스트 항목, 완료 조건)대로 별도 승인 뒤 시작한다고 했다.
+
+## Start
+
+main 체크아웃에서 baseline에 worktree와 브랜치를 만들고, worktree에서 Console 모듈의 Start Preview(`preview_task_transition`, TODO → DOING, 실행 없음)를 확인한 뒤 `START TASK`로 Confirm(`confirm_task_transition`)했다. 서버는 띄우지 않았다. 그 뒤 summary에서 등록 단계 문장을 빼고 본문을 적었다.
 
 ## Owner 결정 (원문, task 등록 승인)
 
@@ -62,7 +86,45 @@ task 등록 승인해
 
 이전에 확정한 목표 예산 정책(task-0243 기록의 "Owner 결정 (원문, 목표 예산 정책)" 블록: 호출 사이 검사, 이미 시작한 호출은 완료, reserve/settle 기준 사용액, Worker $0.60·Reviewer $0.35, timeout·비용 미확정은 예약액 확정, 사용량 기록 실패 시 다음 호출 차단, 자동 재개 없음, 우회 명령 없음, `/work` 제외)은 그대로 적용한다.
 
-## 범위안 (등록 시점, 구현 전 범위 승인 필요)
+## Implementer 검증 (작업 트리, candidate 전)
+
+- SOP validator PASS(negative_failures=0), Discord `--self-check-suite` rc=0, `check_no_secrets.py` PASS, `git diff --check` 통과.
+- Worker smoke `total=949 failed=0`(baseline 924에서 새 검사 25개). `JARVIS_REPORT_DIR`, `JARVIS_USAGE_LOG`, `JARVIS_GOAL_BUDGET_DIR`, `JARVIS_GOAL_PLAN_DIR`를 임시 경로로 돌려 실행했고, 실제 reports 폴더 140개, 사용량 기록 24줄, 계획 파일 10개, 운영 예산 장부 폴더 없음이 실행 전후 같았으며 임시 폴더는 지웠다.
+- 새 검사(`goal_budget_call_flow`): 올림 센트와 예약액 확정, reserve→settle 짝과 사용액, reserve·settle 손상 6종, Worker $0.60·Reviewer $0.35 경계와 증액 뒤 통과, 정산 없는 예약의 사용액, 사용량 줄을 못 쓴 호출의 같은 실행·새 gate(재시작)·증액 뒤 차단, 거절이 장부와 사용량 기록을 쓰지 않음, 정산 쓰기 실패로 남은 예약의 차단, 사용량 줄 수 정확 일치(같음·하나 많음·하나 적음·읽지 못한 줄·기록 없음, 첫 예약 전 줄 제외), 예약 없는 목표의 대조 생략, 잠금 대기와 busy, 장부 없는 목표, Worker 세 호출 함수의 거절(프로세스 없음)·비용 전달·오류·시간 초과·예외·사용량 줄 실패·gate 없음, 봇에서 목표 task의 실행(reserve·settle과 status 사용액), recheck 차단의 대기 유지, accept의 장부 무변경, 예산 소진의 호출 사이 멈춤과 증액 뒤 resume, 사용량 줄 실패 뒤 resume 차단과 status 다음 명령 없음, 장부 없는 목표 task의 첫 호출 전 거절.
+- self-review 1에서 더한 검사 9개: 예약 쓰기 실패의 프로세스 없음, repair Worker 직전 멈춤(검토된 candidate 보존), 무효 리뷰 재시도 직전 멈춤, 봇을 통한 revise의 reserve·settle과 예산 부족 멈춤(지시 보존), 읽기 전용 보고의 예산 부족(호출 없음, 다시 실행 안내)과 증액 뒤 실제 비용 확정, 장부 없는 승인 목표의 status budget 안내, 장부 손상 목표의 status 다음 명령 없음.
+- Console self-test·smoke, intake·Radar·Studyroom·Research Council smoke는 QA에서 fresh worktree로 돌린다.
+
+## Manager 요약
+
+각 행의 "출처" 칸이 인용한 원문 블록의 제목이다. 인용은 그 블록의 문장을 그대로 옮겼고, 해석은 오른쪽 칸에만 적는다.
+
+| # | 출처 | 원문 인용 | Manager 해석과 충족 |
+| --- | --- | --- | --- |
+| A1 | Owner 결정 (원문, 구현 범위 승인) | "[Manager 질문]" | 질문 표시 줄. 조건 없음 |
+| A2 | Owner 결정 (원문, 구현 범위 승인) | "task-0244 구현을 이 범위로 시작할까요?" | A4 답의 질문 |
+| A3 | Owner 결정 (원문, 구현 범위 승인) | "[Owner 답]" | 답 표시 줄. 조건 없음 |
+| A4 | Owner 결정 (원문, 구현 범위 승인) | "범위 승인, 진행해" | 구현 승인. 범위는 A22 |
+| A22 | Owner 결정 (원문, 구현 범위 승인) | "질문 바로 앞의 보고는 task-0244를 TODO로 등록하고 main에 로컬 커밋 `b1a34a4`로 남겼다고 알렸고, 구현은 이 기록의 범위안(A~F, owned·deny 행, 테스트 항목, 완료 조건)대로 별도 승인 뒤 시작한다고 했다." | 범위안 A~F대로 구현했다. 변경 파일은 owned 행의 여섯(`goal_budget.py`, `claude_worker.py`, `bot_minimal.py`, `run_smoke_tests.py`, SOP §10.1, 이 기록)뿐이다. 범위안과 다른 해석은 구현 절 Manager 해석 일곱 줄이다. 완료 조건 중 Owner 최종 승인, DONE, main 반영은 보고 뒤 Owner가 정한다. push, 봇 재시작은 하지 않았다 |
+| A5 | Owner 결정 (원문, task 등록 승인) | "이 보완본으로 task-0244를 등록할까요?" | A6 답의 질문 |
+| A6 | Owner 결정 (원문, task 등록 승인) | "task 등록 승인해" | TODO 등록만 했다(main 커밋 `b1a34a4`) |
+| A7 | Owner 결정 (원문, 2단계 정책) | "추천대로 1~6 확정, 등록안 작성해" | 여섯 결정은 A23. 등록안은 이 기록의 범위안이다 |
+| A23 | Owner 결정 (원문, 2단계 정책) | "위 "1~6"은 그 앞 범위안의 추가 결정 항목이며, 추천은 다음과 같았다: 1 호출 비용은 센트로 올림해 정수 센트로 확정, 2 실제 비용이 예약액보다 크면 실제 비용으로 확정하고 초과분은 status에 보임, 3 장부가 없는 목표 task는 첫 호출 전에 `goal_budget_required`로 막음, 4 사용량 기록 실패 차단은 목표 task에만 적용, 5 실행 중 장부 잠금 대기는 최대 5초, 6 이번 단계에서 status 예산 줄을 실제 사용액으로 바꿈." | 1 `ceil_cents`·`charge_for`(Decimal 올림). 2 실제 비용 그대로 확정, status의 "예약액 초과". 3 장부 없으면 `goal_budget_required`(smoke "a goal task whose goal has no ledger is stopped before its first call"). 4 gate는 목표 task에만(`_run_worker_job`), `/work`는 기존 smoke "usage: ..."대로 기록 실패에도 진행. 5 `LOCK_WAIT_SECONDS = 5.0`, 0.2초 간격. 6 status 예산 줄이 사용액·정산·미확정·남음을 보인다 |
+| A8 | Owner 결정 (원문, 2단계 정책) | "사용량 기록 실패가 발생하면 해당 실행의 다음 AI 호출을 차단합니다." | 정산 `usage_logged=false`와 `RunGate.failed`로 다음 호출이 `goal_budget_usage_log_failed`. smoke "a usage line that was not written stops the run before its next call" |
+| A9 | Owner 결정 (원문, 2단계 정책) | "`/go resume` 등으로 새 실행이 시작되더라도, 이전 실행의 사용량 기록 실패가 해결되지 않았다면 AI 호출을 허용하면 안 됩니다." | 새 실행의 gate가 장부에서 같은 정산을 읽어 막는다. smoke "a new run of that goal (resume, a new gate) is blocked from the ledger before any call" |
+| A10 | Owner 결정 (원문, 2단계 정책) | "봇이 재시작되어도 동일한 안전성이 유지되어야 합니다." | 판정은 저장소 밖 장부·사용량 기록 파일에서 읽는다. 새 `RunGate`(메모리 표시 없음)로 확인: smoke "a failed usage line blocks the next call, a new run and a restart, and a raise does not clear it" |
+| A11 | Owner 결정 (원문, 2단계 정책) | "settle 기록 실패로 미정산 reserve가 남은 경우에는 기존 정책대로 예약액을 사용액으로 계산해야 합니다." | `spent_cents`에 정산 없는 예약의 예약액을 넣고 `goal_budget_unsettled_call`로 막는다. smoke "an open reserve blocks every later call of the goal and still counts at its reserve" |
+| A12 | Owner 결정 (원문, 2단계 정책) | "기록 실패를 단순히 메모리상의 `RunGate` 상태로만 관리해서는 안 됩니다." | `RunGate.failed`는 보조이고 차단 판정(`call_block`)은 파일에서 읽는다 |
+| A13 | Owner 결정 (원문, 2단계 정책) | "재시작 후에도 확인할 수 있는 영속적인 처리 방법을 검토해 주세요." | 정산의 `usage_logged`, 정산 없는 예약, 사용량 줄 수 대조 세 가지(범위안 B) |
+| A14 | Owner 결정 (원문, 2단계 정책) | "실제 사용량 기록과 예산 장부의 정합성이 확인되지 않는 경우에는 안전하게 호출을 차단해야 합니다." | `usage_log_check`가 확인 불가·불일치면 `goal_budget_usage_unverified`. 예약이 없는 목표는 대조를 건너뛴다(구현 절 Manager 해석 1) |
+| A15 | Owner 결정 (원문, 2단계 정책) | "자동으로 장부를 수정하거나 실패 기록을 삭제하는 복구 기능은 추가하지 마세요." | 차단을 풀거나 장부·사용량 기록을 고치는 코드는 없다. 거절은 아무것도 쓰지 않는다(smoke "a refused call writes nothing to the ledger or the usage log") |
+| A16 | Owner 결정 (원문, 2단계 정책) | "복구는 별도 Owner 판단으로 진행합니다." | 실패 응답과 status가 "자동 복구 없음 · Owner 판단 필요"와 다음 명령 없음을 보인다 |
+| A17 | Owner 결정 (원문, 2단계 정책) | "단, 이번 task의 기존 범위와 변경 파일을 불필요하게 확대하지 마세요." | 변경 파일은 등록안의 여섯 그대로다. `claude_lead.py`, `_run_go`, task 모델, Console은 바꾸지 않았다 |
+| A18 | Owner 결정 (원문, 2단계 정책) | "기존 사용량 기록 형식도 변경하지 마세요." | `_append_usage_line`·`_note_usage`·`_note_timeout`은 반환값만 더했고 줄의 키와 순서는 그대로다 |
+| A19 | Owner 결정 (원문, 2단계 정책) | "따라서 첫 예약 시각 이후 해당 목표의 Worker·Reviewer 사용량 줄 수와 `usage_logged=true` 정산 수가 정확히 같아야 통과하도록 하는 것이 더 안전합니다." | `usage_log_check`가 `count != logged`면 막는다. smoke "the call lines since the first reserve must match the logged settles exactly" |
+| A20 | Owner 결정 (원문, 2단계 정책) | "다만 기존 사용량 기록 형식에 호출 ID가 없으므로 완벽한 개별 호출 대조는 아닙니다." | 개수만 비교한다 |
+| A21 | Owner 결정 (원문, 2단계 정책) | "이 한계는 문서에 명시해야 합니다." | SOP 호출별 예산 문단, `usage_log_check` docstring, 이 기록의 범위안 B와 예상 위험에 적었다 |
+
+## 범위안 (등록 시점, 구현 범위 승인으로 확정)
 
 ### A. 장부 이벤트 (`orchestrator/worker/goal_budget.py`)
 
@@ -99,7 +161,7 @@ task 등록 승인해
 
 `_run_go`와 실행 전 차단(3단계), `/work`, 팀장 호출(`claude_lead.py`), 사용량 기록 형식과 `_goal_usage`, approve·budget 명령의 동작, task 모델, Console, master-plan.
 
-## 범위 (등록 시점 예정, 범위 승인 때 확정)
+## 범위 (구현 범위 승인으로 확정)
 
 | 구분 | 경로 |
 | --- | --- |
@@ -141,4 +203,47 @@ task 등록 승인해
 
 ## 다음 단계
 
-Owner가 구현 범위를 승인하면 baseline을 정하고 저장소 밖 worktree에서 Start한다. 그 전에는 Start, 코드 변경, 브랜치·worktree 생성을 하지 않는다.
+등록 시점에는 "Owner가 구현 범위를 승인하면 baseline을 정하고 저장소 밖 worktree에서 Start한다"였고, 구현 범위 승인 뒤 위 기준선과 Start 절대로 했다. 지금 단계: Owner의 self-review 실행 → 반영 → candidate commit → Reviewer → QA → Owner에게 결과 보고. DONE 처리와 main 반영은 보고 뒤 Owner가 정한다.
+
+## 구현
+
+- `orchestrator/worker/goal_budget.py`
+  - 이벤트 `reserve`(call_id, task_id, stage, amount_cents)와 `settle`(call_id, outcome, cost_usd, charged_cents, usage_logged). 읽기 검사: call_id 형식과 반복, task_id·stage 형식, settle이 정산 안 된 reserve 하나를 가리킴, outcome·cost 형식, `charged_cents`가 `charge_for`(올림 센트, 비용 없음·timeout·unknown이면 예약액)와 같음. 예산보다 먼저 올 수 없다(1단계 규칙).
+  - `Ledger.calls`, `settles`, `unsettled`, `first_reserve_at`, `settled_cents`, `unsettled_cents`, `spent_cents`, `over_reserve_cents`. `ceil_cents`(Decimal로 올림), `charge_for`.
+  - `take_lock_waiting`(busy일 때만 0.2초 간격으로 최대 5초), `usage_log_check`(첫 예약 시각 이후 이 목표의 worker·reviewer 줄 수 == usage_logged 참 정산 수, 없음·크기 초과·읽기 실패·읽지 못한 줄은 확인 불가), `call_block`(없음, 손상, 사용량 기록 실패 정산, 정산 없는 예약, 대조 불가 순서), `RunGate.before`/`after`, `spend_summary`.
+- `orchestrator/worker/claude_worker.py`
+  - `_ACTIVE_CALL_GATE` contextvar와 `_gated_call(stage)`: gate가 있으면 호출 전 `before`(거절이면 그 사유로 `StageFailure`, 프로세스 시작 없음), 호출 뒤 `finally`에서 `after`(결과, 비용, 사용량 줄 기록 여부). 예외로 끝난 호출은 unknown과 기록 안 됨으로 전한다. gate가 없으면 그대로다.
+  - `_run_worker`, `_run_reviewer`, `_run_report_worker`를 `_gated_call`로 감싸고 `_gated_finished`·`_gated_timed_out`이 기존 `_note_usage`·`_note_timeout`을 부른다. 실패 판정(`worker_failed`, 시간 초과)과 그 순서는 그대로다.
+  - `_append_usage_line`이 쓰기 성공 여부를, `_note_usage`가 (성공 여부, 비용)을, `_note_timeout`이 성공 여부를 돌려준다. 사용량 기록 형식은 그대로다.
+  - `run_pipeline`, `revise_candidate`, `recheck_candidate`, `run_report`에 `call_gate=None` 인자와 contextvar 설정·해제.
+- `adapters/discord/bot_minimal.py`
+  - `_run_worker_job`: `goal_brief`가 있고 accept가 아닐 때만 `goal_budget.RunGate(GOAL_BUDGET_DIR, goal_id, task_id, REPO_ROOT, claude_worker.USAGE_LOG)`를 네 진입점에 넘기고, 결과에 `goal_id`를 더한다.
+  - 실패 응답: `GOAL_CALL_STOP_LABELS`의 설명 줄, 장부·사용량 기록에서 읽은 차단(`GOAL_CALL_BLOCKS`)은 다음 선택지를 "없음 (자동 복구 없음 · Owner 판단 필요)"로 바꾼다.
+  - status: 장부가 정상이면 `spend_summary`와 `call_block`을 읽어 예산 줄을 "사용 $x(정산 n회 $a, 미확정 m회 $b)[ · 예약액 초과 $c] · 남음 $d"로 보이고, 차단이면 "⚠️ AI 호출 차단: `사유`(상세) · 자동 복구 없음 · Owner 판단 필요" 줄을 더한다. 차단이면 AI 호출을 하는 다음 명령(`/go`, `resume`)을 보이지 않는다(accept·reject는 그대로).
+- `orchestrator/worker/run_smoke_tests.py`
+  - 1단계 status 예산 줄 검사를 새 형식으로, 정적 검사 이름을 "/go and the Worker pipeline never name the budget ledger"로 바꿨다(내용은 그대로).
+  - 새 `goal_budget_call_flow`: 위 Implementer 검증의 항목.
+- SOP §10.1: 목표 예산 문단의 1단계 문장을 고치고 "호출별 예산(task-0244, 2단계)" 문단을 더했다(개수만 비교하는 한계 포함).
+- Manager 해석
+  - 아직 예약이 하나도 없는 목표는 사용량 기록과 비교할 것이 없어 대조를 건너뛴다. 대조할 호출이 없으므로 "정합성을 확인할 수 없는 경우"가 아니라고 보았다. 첫 호출부터는 대조한다.
+  - 호출 직전 검사 때 그 목표의 호출이 진행 중인 경우는 없다(Worker는 전체에서 하나, 검사는 호출 사이). 그래서 그 시점의 정산 없는 예약은 끊긴 호출이나 정산 쓰기 실패로 본다.
+  - 실행 중 잠금을 5초 안에 못 잡으면 `goal_budget_busy`로 실행을 멈춘다(FAILED, 다음 선택지는 그대로).
+  - status는 장부가 없는 승인된 목표에서 AI 호출을 하는 다음 명령(`/go`, `resume`) 앞에 budget 명령을 먼저 보이고, 장부를 읽을 수 없는(손상·읽기 불가) 목표에서는 그런 명령을 보이지 않는다. accept·reject는 AI 호출이 없어 그대로 보인다(self-review 2·3).
+  - `RunGate.failed`(메모리 표시)는 같은 실행의 보조 차단이고, 새 실행과 재시작 뒤의 차단은 장부와 사용량 기록에서 읽는다.
+  - 범위안 B는 `after(ticket, cost, timed_out, usage_logged)`였지만, 코드는 `timed_out` 대신 `outcome`(ok, error, timeout, unknown)을 받는다(`after(ticket, cost_usd, outcome, usage_logged)`). settle 줄의 `outcome`을 그대로 넘기려는 것이며 시간 초과는 `outcome=timeout`이다(self-review 7).
+  - 장부·사용량 기록 차단으로 멈춘 실패 응답은 AI 호출을 하는 다음 명령을 보이지 않지만, 최종 승인 대기 중인 recheck가 막히면 AI 호출이 없는 accept·reject는 남긴다(self-review 4).
+
+## Self-review
+
+Owner가 worktree에서 `/jarvis-self-review task-0244-goal-budget-call-reserve-settle b1a34a41a35555156b89af311d43f81ef0fa3e7c`를 실행했다. 사전 조건 3개는 통과했고(preflight exit 0, 작업 트리와 index 같음, Self-review 절 없음) 지적은 major 1건, minor 7건이었다. 모두 candidate 전에 처리했다.
+
+1. (major) 등록한 테스트 항목 중 네 묶음(repair Worker 직전 멈춤, 무효 리뷰 재시도 직전 멈춤, 봇을 통한 revise와 읽기 전용 실행, 예약 쓰기 실패)에 smoke가 없었다. 고침: 네 묶음의 smoke를 더했다(Implementer 검증의 self-review 1 항목).
+2. (minor) status가 장부 없는 목표에는 차단을 계산하지 않아 `goal_budget_required` 제외 조건이 쓰이지 않았고, 그런 목표에 `/go`를 그대로 보였다. 고침: `_goal_budget_next`가 장부 없는 승인 목표의 `/go`·`resume` 앞에 budget 명령을 보이고, 쓰이지 않던 조건을 지웠다. Manager 해석을 고치고 smoke를 더했다.
+3. (minor) 장부를 읽을 수 없는 목표의 status가 `/go`·`resume`을 그대로 보여 SOP와 달랐다. 고침: 손상·읽기 불가 장부를 `/go` 명령의 차단으로 다룬다. smoke를 더했다.
+4. (minor) 막힌 recheck의 실패 응답이 다음 선택지를 "없음"으로 바꿔, 여전히 쓸 수 있는 accept·reject도 지웠다. 고침: 최종 승인 대기 중이면 AI 호출이 없는 accept·reject를 남긴다(Reviewer 지적으로 accept가 막힌 대기는 reject만). smoke 기대를 고쳤다.
+5. (minor) `GOAL_CALL_BLOCKS` 주석이 모두 파일에서 읽는 차단이라고 했지만 `goal_budget_stage_unknown`과 `goal_budget_ledger_write_failed`는 그렇지 않다. 고침: 주석에 각 사유가 무엇인지 적었다. SOP 문장도 고쳤다(6번).
+6. (minor) SOP의 "이 차단들은 … 증액으로도 풀리지 않는다"가 예산 부족까지 포함하는 것으로 읽혔다. 고침: 유지되는 네 차단을 이름으로 적고, 예산 부족은 증액으로, 예산 없음은 예산 지정으로 풀린다고 적었다. 실패 응답과 status가 보이는 다음 명령 문장도 지금 동작대로 고쳤다.
+7. (minor) 범위안 B의 `after(ticket, cost, timed_out, usage_logged)`와 코드의 `after(ticket, cost_usd, outcome, usage_logged)`가 달랐는데 Manager 해석에 없었다. 고침: Manager 해석에 한 줄을 더하고 A22의 해석 줄 수를 고쳤다.
+8. (minor) 구현 절이 Implementer 검증을 "아래"라고 했지만 위에 있다. 고침: "위"로 고쳤다.
+
+고친 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0(마지막 smoke 뒤 출력을 버린 한 번의 실행이 rc=1이었고, 봇 코드가 같은 상태에서 다시 돌린 네 번은 모두 rc=0·112개 통과였다. 그 한 번의 원인은 출력이 없어 확인하지 못했다), `check_no_secrets.py` PASS, `git diff --check` 통과, Worker smoke `total=958 failed=0`(새 검사 9개, 같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로, 임시 폴더는 지움), preflight `--require-quotes` PASS였다. 고치는 중 두 번의 smoke에서 새 검사 하나(읽기 전용 보고)가 증액 뒤 재실행의 상태를 읽어 실패했고, 첫 실행 직후의 상태를 읽도록 검사를 고쳤다(코드 변경 없음).

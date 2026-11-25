@@ -3436,8 +3436,9 @@ def goal_budget_flow(bot, clone: Path) -> None:
         tasks_snapshot = sorted(p.name for p in tasks_dir.glob("*.md"))
         for goal_id in goals:
             bot._format_reply(bot._run_command(f"/goal {goal_id} status"))
-        check("goal budget: status shows the budget, its history and that no run is held to it yet",
-              "- 예산: $10.00 (지정·증액 2회) · 장부 기준 사용 $0.00 · 호출별 예산 통제는 아직 적용 전 · 팀장 계획 비용은 예산에서 제외" in ok_reply
+        check("goal budget: status shows the budget, its history and what the goal's calls spent (none yet)",
+              "- 예산: $10.00 (지정·증액 2회) · 사용 $0.00(정산 0회 $0.00, 미확정 0회 $0.00) · 남음 $10.00 · 팀장 계획 비용은 예산에서 제외" in ok_reply
+              and "AI 호출 차단" not in ok_reply
               and "지정 $5.00" in ok_reply and "증액 $5.00→$10.00" in ok_reply, ok_reply)
         check("goal budget: status writes nothing: no ledger line, no task",
               sorted((p.name, p.read_bytes()) for p in bot.GOAL_BUDGET_DIR.iterdir() if p.suffix == ".jsonl") == snapshot
@@ -3460,8 +3461,489 @@ def goal_budget_flow(bot, clone: Path) -> None:
     go_source = source[source.index("def _run_go("):source.index("def _run_go(") + 20000]
     go_source = go_source[:go_source.index("\ndef ", 10)]
     worker_source = (REPO_ROOT / "orchestrator" / "worker" / "claude_worker.py").read_text(encoding="utf-8")
-    check("goal budget: no run reads the budget in stage 1 (/go and the Worker pipeline never name it)",
+    # task-0244: the Worker gets a goal task's call gate from the bot and never imports the ledger;
+    # /go still does not read it (the check before a run is stage 3).
+    check("goal budget: /go and the Worker pipeline never name the budget ledger",
           "goal_budget" not in go_source and "goal_budget" not in worker_source and "GOAL_BUDGET" not in go_source)
+
+
+def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
+    """task-0244: a goal task's AI calls are reserved and settled in its budget ledger, and a call
+    that the budget, a failed usage line, an open reserve or a usage log that does not match would
+    not allow never starts, in this run, a new run or after a restart (a new gate)."""
+
+    import threading
+    import time
+    from datetime import datetime, timezone
+
+    import claude_lead
+    import goal_budget
+
+    def now() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # --- the ledger alone -------------------------------------------------------------------------
+    check("goal call: a cost becomes whole cents rounded up; an unknown, timed out or cut-off call counts its reserve",
+          goal_budget.ceil_cents(0.2091312) == 21 and goal_budget.ceil_cents(0.21) == 21 and goal_budget.ceil_cents(0.1) == 10
+          and goal_budget.ceil_cents(0) == 0 and goal_budget.ceil_cents(1e-9) == 1
+          and goal_budget.charge_for(60, "ok", None) == 60 and goal_budget.charge_for(60, "timeout", 0.1) == 60
+          and goal_budget.charge_for(60, "unknown", 0.1) == 60 and goal_budget.charge_for(60, "error", 0.53) == 53
+          and goal_budget.charge_for(60, "ok", 0.75) == 75 and goal_budget.charge_for(35, "ok", True) == 35)
+    udir = clone.parent / "goal-call-unit"
+    ulog = clone.parent / "goal-call-unit-usage.jsonl"
+    ulog.write_text("", encoding="utf-8")
+
+    def usage_line(goal_id: str, stage: str = "worker", at: str = "") -> None:
+        with ulog.open("a", encoding="utf-8") as log:
+            log.write(json.dumps({"at": at or now(), "task_id": "task-8800-call-unit", "stage": stage,
+                                  "cost_usd": 0.1, "goal_id": goal_id, "goal_task": "T1"}) + "\n")
+
+    def gate(goal_id: str, wait: float = 0.3):
+        return goal_budget.RunGate(udir, goal_id, "task-8800-call-unit", clone, ulog, wait_seconds=wait)
+
+    def fund(goal_id: str, cents: int) -> None:
+        goal_budget.set_budget(udir, goal_id, clone, cents, f"/goal {goal_id} budget x")
+
+    def ledger(goal_id: str):
+        return goal_budget.read_ledger(udir, goal_id, clone)
+
+    g = "goal-20990103-000000-001"
+    fund(g, 1000)
+    run_gate = gate(g)
+    first, why, _ = run_gate.before("worker")
+    usage_line(g)
+    run_gate.after(first, 0.2091312, "ok", True)
+    second, why2, _ = run_gate.before("reviewer")
+    usage_line(g, "reviewer")
+    run_gate.after(second, None, "error", True)
+    book = ledger(g)
+    check("goal call: each call leaves a reserve and its settle; the spend is the settled cents",
+          first is not None and second is not None and not why and not why2
+          and [e["event"] for e in book.entries] == ["budget_set", "reserve", "settle", "reserve", "settle"]
+          and [e["amount_cents"] for e in book.entries if e["event"] == "reserve"] == [60, 35]
+          and [e["charged_cents"] for e in book.settles] == [21, 35] and book.spent_cents == 56
+          and all(e["usage_logged"] for e in book.settles), str(book.entries)[:600])
+    good = goal_budget.ledger_path(udir, g).read_bytes()
+    lines = [json.loads(x) for x in good.decode("utf-8").splitlines()]
+    settle, reserve = lines[-1], lines[-2]
+    bad = {
+        "a second settle of one call": dict(settle, seq=len(lines) + 1),
+        "a reserve whose call id repeats": dict(reserve, seq=len(lines) + 1),
+        "a settle without its reserve": dict(settle, seq=len(lines) + 1, call_id="f" * 32),
+    }
+    states = {}
+    for name, extra in bad.items():
+        goal_budget.ledger_path(udir, g).write_bytes(good + (json.dumps(extra) + "\n").encode("utf-8"))
+        states[name] = ledger(g).state
+    for name, changed in (("a charge that does not follow from the cost", dict(settle, charged_cents=36)),
+                          ("an unknown outcome", dict(settle, outcome="lost")),
+                          ("a usage flag that is not a bool", dict(settle, usage_logged="yes"))):
+        goal_budget.ledger_path(udir, g).write_bytes(
+            b"".join((json.dumps(x) + "\n").encode("utf-8") for x in [*lines[:-1], changed]))
+        states[name] = ledger(g).state
+    goal_budget.ledger_path(udir, g).write_bytes(good)
+    check("goal call: a reserve or settle line that does not fit its call makes the ledger corrupt",
+          all(state == "corrupt" for state in states.values()), str(states))
+
+    # Boundaries: a Worker call needs $0.60 left, a Reviewer call $0.35.
+    gw = "goal-20990103-000000-002"
+    fund(gw, 60)
+    edge = gate(gw)
+    w_ticket, _, _ = edge.before("worker")
+    usage_line(gw)
+    edge.after(w_ticket, None, "ok", True)
+    stopped, stop_reason, stop_detail = edge.before("reviewer")
+    goal_budget.set_budget(udir, gw, clone, 95, "x")
+    resumed, _, _ = gate(gw).before("reviewer")
+    gr = "goal-20990103-000000-003"
+    fund(gr, 34)
+    short, short_reason, _ = gate(gr).before("reviewer")
+    goal_budget.set_budget(udir, gr, clone, 35, "x")
+    enough, _, _ = gate(gr).before("reviewer")
+    check("goal call: $0.60 left lets a Worker call run and $0.35 a Reviewer call; a cent less stops the next call",
+          w_ticket is not None and stopped is None and stop_reason == "goal_budget_exhausted" and "$0.60" in stop_detail
+          and resumed is not None and short is None and short_reason == "goal_budget_exhausted" and enough is not None,
+          f"{stop_reason} {stop_detail} {short_reason}")
+    check("goal call: an open reserve counts as spent at its reserve",
+          ledger(gw).spent_cents == 60 + 35 and ledger(gr).spent_cents == 35)
+
+    # A call whose usage line was not written blocks this run, a new gate (restart) and a raise.
+    gu = "goal-20990103-000000-004"
+    fund(gu, 1000)
+    lost = gate(gu)
+    lost_ticket, _, _ = lost.before("worker")
+    lost.after(lost_ticket, 0.1, "ok", False)
+    same_run, same_reason, _ = lost.before("reviewer")
+    before_bytes = goal_budget.ledger_path(udir, gu).read_bytes()
+    log_bytes = ulog.read_bytes()
+    fresh, fresh_reason, _ = gate(gu).before("worker")
+    refused_bytes = goal_budget.ledger_path(udir, gu).read_bytes()
+    goal_budget.set_budget(udir, gu, clone, 2000, "x")
+    raised, raised_reason, _ = gate(gu).before("worker")
+    check("goal call: a failed usage line blocks the next call, a new run and a restart, and a raise does not clear it",
+          same_run is None and same_reason == "goal_budget_usage_log_failed" and fresh is None
+          and fresh_reason == "goal_budget_usage_log_failed" and raised is None and raised_reason == "goal_budget_usage_log_failed"
+          and [e["usage_logged"] for e in ledger(gu).settles] == [False])
+    check("goal call: a refused call writes nothing to the ledger or the usage log",
+          refused_bytes == before_bytes and [e["event"] for e in ledger(gu).entries][-1] == "budget_raise"
+          and ulog.read_bytes() == log_bytes)
+
+    # A reserve without a settle (a cut-off call, a settle that was not written) blocks the goal.
+    go = "goal-20990103-000000-005"
+    fund(go, 1000)
+    gate(go).before("worker")
+    open_call, open_reason, _ = gate(go).before("worker")
+    gs = "goal-20990103-000000-006"
+    fund(gs, 1000)
+    unsaved = gate(gs)
+    unsaved_ticket, _, _ = unsaved.before("worker")
+    usage_line(gs)
+    os.chmod(goal_budget.ledger_path(udir, gs), stat.S_IREAD)
+    try:
+        unsaved.after(unsaved_ticket, 0.1, "ok", True)
+    finally:
+        os.chmod(goal_budget.ledger_path(udir, gs), stat.S_IREAD | stat.S_IWRITE)
+    unsaved_next, unsaved_reason, _ = gate(gs).before("reviewer")
+    check("goal call: an open reserve blocks every later call of the goal and still counts at its reserve",
+          open_call is None and open_reason == "goal_budget_unsettled_call" and ledger(go).spent_cents == 60
+          and unsaved_next is None and unsaved_reason == "goal_budget_unsettled_call" and ledger(gs).spent_cents == 60
+          and unsaved.failed == "goal_budget_unsettled_call", f"{open_reason} {unsaved_reason}")
+
+    # The usage log must hold exactly as many of the goal's call lines as the ledger's logged settles.
+    gm = "goal-20990103-000000-007"
+    usage_line(gm, at="2000-01-01T00:00:00Z")  # before the goal's first reserve: never counted
+    fund(gm, 1000)
+    counted = gate(gm)
+    m_ticket, m_reason, _ = counted.before("worker")
+    usage_line(gm)
+    counted.after(m_ticket, 0.1, "ok", True)
+    kept = ulog.read_text(encoding="utf-8")
+    variants = {
+        "exact": kept,
+        "a line more": kept + kept.splitlines()[-1] + "\n",
+        "a line less": "\n".join(x for x in kept.splitlines() if not (gm in x and "2000-01-01" not in x)) + "\n",
+        "a line that cannot be read": kept + "{not json\n",
+    }
+    verdicts = {}
+    for name, text in variants.items():
+        ulog.write_text(text, encoding="utf-8")
+        verdicts[name] = goal_budget.call_block(ledger(gm), ulog)[0]
+    ulog.unlink()
+    verdicts["no usage log"] = goal_budget.call_block(ledger(gm), ulog)[0]
+    ulog.write_text(kept, encoding="utf-8")
+    check("goal call: the call lines since the first reserve must match the logged settles exactly",
+          m_ticket is not None and not m_reason and verdicts == {
+              "exact": "", "a line more": "goal_budget_usage_unverified", "a line less": "goal_budget_usage_unverified",
+              "a line that cannot be read": "goal_budget_usage_unverified", "no usage log": "goal_budget_usage_unverified"},
+          str(verdicts))
+    check("goal call: a goal with no reserve yet has nothing to compare, and the comparison reads only",
+          goal_budget.usage_log_check(clone.parent / "no-such-usage.jsonl", "goal-20990103-000000-099",
+                                      goal_budget.Ledger("goal-20990103-000000-099", "ok")) == ""
+          and ulog.read_text(encoding="utf-8") == kept)
+
+    # The ledger lock: a call waits up to its limit, then stops.
+    gl = "goal-20990103-000000-008"
+    fund(gl, 1000)
+    held, _ = goal_budget.take_lock(udir, gl, clone)
+    threading.Timer(0.5, held.release).start()
+    waited, waited_reason, _ = gate(gl, wait=3.0).before("worker")
+    held_again, _ = goal_budget.take_lock(udir, gl, clone)
+    try:
+        timed_out, timed_reason, _ = gate(gl, wait=0.3).before("worker")
+    finally:
+        held_again.release()
+    check("goal call: a call waits for a ledger lock released in time and stops with busy otherwise",
+          waited is not None and not waited_reason and timed_out is None and timed_reason == "goal_budget_busy",
+          f"{waited_reason} {timed_reason}")
+    check("goal call: a goal without a ledger never starts a call",
+          gate("goal-20990103-000000-098").before("worker")[1] == "goal_budget_required")
+
+    # --- the Worker's three call functions ---------------------------------------------------------
+    class StubGate:
+        def __init__(self, refuse: str = "") -> None:
+            self.refuse, self.seen = refuse, []
+
+        def before(self, stage: str):
+            if self.refuse:
+                return None, self.refuse, "stub"
+            return {"call_id": "a" * 32, "stage": stage, "amount_cents": 60}, "", ""
+
+        def after(self, ticket, cost, outcome, logged) -> None:
+            self.seen.append((ticket["stage"], cost, outcome, logged))
+
+    real_run, real_usage_of, real_log = claude_worker._run, claude_worker.usage_of, claude_worker.USAGE_LOG
+    started: list = []
+
+    def answering(payload: dict, code: int = 0):
+        def run(args, **kwargs):
+            started.append(args)
+            return subprocess.CompletedProcess(args, code, json.dumps(payload), "")
+        return run
+
+    def timing_out(args, **kwargs):
+        started.append(args)
+        raise subprocess.TimeoutExpired(args, 1)
+
+    def raising(*args, **kwargs):
+        raise RecursionError()
+
+    def outcome_of(stub, call) -> tuple:
+        usage_token = claude_worker._ACTIVE_USAGE.set(("task-8801-call", []))
+        gate_token = claude_worker._ACTIVE_CALL_GATE.set(stub)
+        try:
+            try:
+                return ("returned", call())
+            except claude_worker.StageFailure as failure:
+                return ("stage", failure.stage, failure.reason)
+            except RecursionError:
+                return ("raised", "RecursionError")
+        finally:
+            claude_worker._ACTIVE_CALL_GATE.reset(gate_token)
+            claude_worker._ACTIVE_USAGE.reset(usage_token)
+
+    claude_worker.USAGE_LOG = clone.parent / "goal-call-worker-usage.jsonl"
+    try:
+        claude_worker._run = answering({"result": "x", "total_cost_usd": 0.25})
+        refused = StubGate("goal_budget_exhausted")
+        refused_out = outcome_of(refused, lambda: claude_worker._run_worker(clone, "p"))
+        check("goal call: a refused call stops the run with the gate's reason and starts no process",
+              refused_out == ("stage", "worker", "goal_budget_exhausted") and not started and refused.seen == [],
+              str(refused_out))
+        normal = StubGate()
+        outcome_of(normal, lambda: claude_worker._run_worker(clone, "p"))
+        outcome_of(normal, lambda: claude_worker._run_reviewer(clone, "c"))
+        outcome_of(normal, lambda: claude_worker._run_report_worker(clone, "p"))
+        check("goal call: the Worker, the Reviewer and the read-only report each tell the gate what the call cost",
+              normal.seen == [("worker", 0.25, "ok", True), ("reviewer", 0.25, "ok", True), ("worker", 0.25, "ok", True)]
+              and len(started) == 3, str(normal.seen))
+        claude_worker._run = answering({"result": "x"}, code=3)
+        failed = StubGate()
+        failed_out = outcome_of(failed, lambda: claude_worker._run_worker(clone, "p"))
+        claude_worker._run = timing_out
+        timed = StubGate()
+        timed_out_call = outcome_of(timed, lambda: claude_worker._run_worker(clone, "p"))
+        claude_worker._run = answering({"result": "x", "total_cost_usd": 0.25})
+        claude_worker.usage_of = raising
+        cut = StubGate()
+        cut_out = outcome_of(cut, lambda: claude_worker._run_worker(clone, "p"))
+        claude_worker.usage_of = real_usage_of
+        broken_dir = clone.parent / "goal-call-usage-dir"
+        broken_dir.mkdir(exist_ok=True)
+        claude_worker.USAGE_LOG = broken_dir
+        unlogged = StubGate()
+        outcome_of(unlogged, lambda: claude_worker._run_worker(clone, "p"))
+        check("goal call: a failed call, a timeout, an exception and an unwritten usage line are each told as such",
+              failed_out == ("stage", "worker", "worker_failed") and failed.seen == [("worker", None, "error", True)]
+              and timed_out_call == ("stage", "worker", "worker_timeout") and timed.seen == [("worker", None, "timeout", True)]
+              and cut_out == ("raised", "RecursionError") and cut.seen == [("worker", None, "unknown", False)]
+              and unlogged.seen == [("worker", 0.25, "ok", False)],
+              str((failed.seen, timed.seen, cut.seen, unlogged.seen)))
+        # task-0244 self-review 1: a reserve whose write fails starts no process.
+        ge = "goal-20990103-000000-009"
+        fund(ge, 1000)
+        started.clear()
+        claude_worker._run = answering({"result": "x", "total_cost_usd": 0.25})
+        os.chmod(goal_budget.ledger_path(udir, ge), stat.S_IREAD)
+        try:
+            unwritable = outcome_of(gate(ge), lambda: claude_worker._run_worker(clone, "p"))
+        finally:
+            os.chmod(goal_budget.ledger_path(udir, ge), stat.S_IREAD | stat.S_IWRITE)
+        check("goal call: a reserve that cannot be written stops the call before any process starts",
+              unwritable == ("stage", "worker", "goal_budget_ledger_write_failed") and not started
+              and [e["event"] for e in ledger(ge).entries] == ["budget_set"], str(unwritable))
+        started.clear()
+        claude_worker.USAGE_LOG = clone.parent / "goal-call-worker-usage.jsonl"
+        bare = outcome_of(None, lambda: claude_worker._run_worker(clone, "p"))
+        check("goal call: without a gate a call runs as before", bare == ("returned", None) and len(started) == 1, str(bare))
+    finally:
+        claude_worker._run, claude_worker.usage_of, claude_worker.USAGE_LOG = real_run, real_usage_of, real_log
+
+    # --- the bot: goal tasks run through their ledger ----------------------------------------------
+    def answer(text: str):
+        payload = {"result": text, "total_cost_usd": 0.1}
+        return lambda prompt, root: subprocess.CompletedProcess(["claude"], 0, json.dumps(payload), "")
+
+    real_run_claude, real_plan_dir = claude_lead._run_claude, bot.GOAL_PLAN_DIR
+    usage_log = clone.parent / "goal-call-usage.jsonl"
+    usage_log.unlink(missing_ok=True)
+    claude_worker.USAGE_LOG = usage_log
+    claude_lead.LEAD_REPO_ROOT = clone
+    bot.GOAL_PLAN_DIR = clone.parent / "goal-call-plans"
+    claude_lead._run_claude = answer(goal_answer([goal_task("T1", title="용어 호출 예산 정리")]))
+    os.environ["FAKE_WORKER"], os.environ["FAKE_REVIEW"] = "ok", "pass"
+    previous_state = os.environ.get("FAKE_STATE")
+
+    def new_task(budget: str) -> tuple[str, str]:
+        time.sleep(0.01)
+        goal_id = str(bot._run_goal_job("Studyroom 용어집을 호출 예산 안에서 정리해 줘").get("goal_id") or "")
+        bot._run_command(f"/goal {goal_id} budget {budget}")
+        made = bot._run_command(f"/goal {goal_id} approve").get("created") or [{}]
+        return goal_id, str(made[0].get("task_id") or "")
+
+    def run(task_id: str, suffix: str = "") -> dict:
+        begun = bot._run_command(f"/go {task_id}{suffix}")
+        if begun.get("result_type") != "work_started":
+            return begun
+        return bot._run_worker_job(task_id, begun["request"], begun["command"], bool(begun.get("resume")),
+                                   bool(begun.get("accept")), None, begun["work_kind"], bool(begun.get("read_only")),
+                                   str(begun.get("mode") or ""), str(begun.get("instruction") or ""), begun.get("goal_brief"))
+
+    def events(goal_id: str) -> list[str]:
+        return [e["event"] for e in goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, goal_id, bot.REPO_ROOT).entries]
+
+    try:
+        g1, t1 = new_task("10")
+        waiting = run(t1)
+        book = goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g1, bot.REPO_ROOT)
+        status_reply = bot._format_reply(bot._run_command(f"/goal {g1} status"))
+        check("goal call: a goal task's run reserves and settles each call and waits for the Owner as before",
+              waiting.get("awaiting_owner") is True and status_of(t1) == "NEEDS_APPROVAL" and waiting.get("goal_id") == g1
+              and events(g1)[2:] == ["reserve", "settle", "reserve", "settle"]
+              and [e["charged_cents"] for e in book.settles] == [60, 35]
+              and "사용 $0.95(정산 2회 $0.95, 미확정 0회 $0.00) · 남음 $9.05" in status_reply,
+              f"{waiting.get('stage')}:{waiting.get('reason')} {events(g1)} {status_reply[-400:]}")
+
+        kept_log = usage_log.read_text(encoding="utf-8")
+        usage_log.write_text(kept_log + kept_log.splitlines()[-1] + "\n", encoding="utf-8")
+        rechecked = run(t1, " recheck")
+        recheck_reply = bot._format_reply(rechecked)
+        blocked_status = bot._run_command(f"/goal {g1} status")
+        usage_log.write_text(kept_log, encoding="utf-8")
+        check("goal call: a recheck the usage log cannot confirm makes no call and leaves the wait as it is",
+              rechecked.get("reason") == "goal_budget_usage_unverified" and status_of(t1) == "NEEDS_APPROVAL"
+              and f"AI 호출이 없는 `/go {t1} accept` 최종 승인 · `/go {t1} reject` 거절만" in recheck_reply
+              and "다음 선택지: 없음" not in recheck_reply
+              and (blocked_status.get("budget") or {}).get("block") == "goal_budget_usage_unverified"
+              and "AI 호출 차단" in bot._format_reply(blocked_status)
+              and events(g1)[2:] == ["reserve", "settle", "reserve", "settle"], recheck_reply)
+        accepted = run(t1, " accept")
+        check("goal call: accept makes no call and writes nothing to the ledger",
+              accepted.get("ok") is True and status_of(t1) == "DONE" and events(g1)[2:] == ["reserve", "settle", "reserve", "settle"],
+              f"{accepted.get('stage')}:{accepted.get('reason')}")
+
+        g2, t2 = new_task("0.60")
+        short = run(t2)
+        short_reply = bot._format_reply(short)
+        short_status = bot._format_reply(bot._run_command(f"/goal {g2} status"))
+        check("goal call: a budget that runs out stops before the next call; the finished call's work is kept",
+              short.get("stage") == "reviewer" and short.get("reason") == "goal_budget_exhausted" and status_of(t2) == "FAILED"
+              and events(g2)[2:] == ["reserve", "settle"] and f"`/goal {g2} budget <지금보다 큰 총액>`" in short_reply
+              and f"`/go {t2} resume`" in short_reply and "남음 $0.00" in short_status,
+              f"{short.get('stage')}:{short.get('reason')} {short_reply}")
+        bot._run_command(f"/goal {g2} budget 2")
+        check("goal call: a raise starts nothing by itself", status_of(t2) == "FAILED" and events(g2)[-1] == "budget_raise")
+        resumed = run(t2, " resume")
+        check("goal call: after a raise the Owner's resume carries on and its calls go through the ledger",
+              resumed.get("awaiting_owner") is True and events(g2)[-2:] == ["reserve", "settle"],
+              f"{resumed.get('stage')}:{resumed.get('reason')}")
+
+        g3, t3 = new_task("10")
+        broken = clone.parent / "goal-call-usage-broken"
+        broken.mkdir(exist_ok=True)
+        claude_worker.USAGE_LOG = broken
+        try:
+            unlogged_run = run(t3)
+        finally:
+            claude_worker.USAGE_LOG = usage_log
+        unlogged_reply = bot._format_reply(unlogged_run)
+        again = run(t3, " resume")
+        g3_status = bot._run_command(f"/goal {g3} status")
+        check("goal call: a usage line that was not written stops the run before its next call",
+              unlogged_run.get("stage") == "reviewer" and unlogged_run.get("reason") == "goal_budget_usage_log_failed"
+              and status_of(t3) == "FAILED" and "다음 선택지: 없음 (자동 복구 없음 · Owner 판단 필요)" in unlogged_reply,
+              f"{unlogged_run.get('stage')}:{unlogged_run.get('reason')} {unlogged_reply}")
+        check("goal call: a new run of that goal (resume, a new gate) is blocked from the ledger before any call",
+              again.get("reason") == "goal_budget_usage_log_failed" and events(g3)[2:] == ["reserve", "settle"]
+              and (g3_status.get("budget") or {}).get("block") == "goal_budget_usage_log_failed"
+              and str(g3_status.get("next") or "").startswith("바로 보낼 명령이 없습니다 (이 목표의 AI 호출이 막혀"),
+              f"{again.get('reason')} {events(g3)} {g3_status.get('next')}")
+
+        g4, t4 = new_task("10")
+        (bot.GOAL_BUDGET_DIR / f"{g4}.jsonl").unlink()
+        no_ledger = run(t4)
+        check("goal call: a goal task whose goal has no ledger is stopped before its first call",
+              no_ledger.get("stage") == "worker" and no_ledger.get("reason") == "goal_budget_required" and status_of(t4) == "FAILED",
+              f"{no_ledger.get('stage')}:{no_ledger.get('reason')}")
+        # task-0244 self-review 2: status points an approved goal without a ledger to the budget command.
+        check("goal call: status of an approved goal without a ledger names the budget command before /go",
+              str(bot._run_command(f"/goal {g4} status").get("next") or "").startswith(f"`/goal {g4} budget <USD>`"))
+
+        # task-0244 self-review 1: a stop before the repair Worker and before the invalid-review retry.
+        state_file = clone.parent / "goal-call-fake-state"
+        state_file.unlink(missing_ok=True)
+        os.environ["FAKE_STATE"] = str(state_file)
+        os.environ["FAKE_REVIEW"] = "once"
+        g5, t5 = new_task("1")
+        before_repair = run(t5)
+        state_file.unlink(missing_ok=True)
+        os.environ["FAKE_REVIEW"] = "deviateonce"
+        g6, t6 = new_task("1.20")
+        before_retry = run(t6)
+        state_file.unlink(missing_ok=True)
+        os.environ["FAKE_REVIEW"] = "pass"
+        check("goal call: a budget too small for the repair Worker stops before it, keeping the reviewed candidate",
+              before_repair.get("stage") == "worker" and before_repair.get("reason") == "goal_budget_exhausted"
+              and bool(before_repair.get("candidate")) and status_of(t5) == "FAILED"
+              and events(g5)[2:] == ["reserve", "settle", "reserve", "settle"],
+              f"{before_repair.get('stage')}:{before_repair.get('reason')} {events(g5)}")
+        check("goal call: a budget too small for the invalid-review retry stops before it",
+              before_retry.get("stage") == "reviewer" and before_retry.get("reason") == "goal_budget_exhausted"
+              and status_of(t6) == "FAILED" and events(g6)[2:] == ["reserve", "settle", "reserve", "settle"],
+              f"{before_retry.get('stage')}:{before_retry.get('reason')} {events(g6)}")
+        # task-0244 self-review 3: a corrupt ledger leaves status no command that makes an AI call.
+        ledger_file = bot.GOAL_BUDGET_DIR / f"{g5}.jsonl"
+        kept_ledger = ledger_file.read_bytes()
+        ledger_file.write_bytes(kept_ledger[:-1])
+        corrupt_next = str(bot._run_command(f"/goal {g5} status").get("next") or "")
+        ledger_file.write_bytes(kept_ledger)
+        check("goal call: status of a goal whose ledger cannot be read offers no /go or resume",
+              corrupt_next.startswith("바로 보낼 명령이 없습니다 (이 목표의 AI 호출이 막혀"), corrupt_next)
+
+        # revise through the bot: its calls go through the ledger, and a stop keeps the instruction.
+        revised = run(t2, " revise 예문 문구를 다듬어 줘")
+        check("goal call: a revise's Worker and Reviewer calls are reserved and settled",
+              revised.get("awaiting_owner") is True and events(g2)[-4:] == ["reserve", "settle", "reserve", "settle"]
+              and goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g2, bot.REPO_ROOT).spent_cents == 190,
+              f"{revised.get('stage')}:{revised.get('reason')} {events(g2)}")
+        cut_revise = run(t2, " revise 한 번 더 다듬어 줘")
+        check("goal call: a revise the budget cannot cover stops before its Worker and keeps the instruction",
+              cut_revise.get("stage") == "worker" and cut_revise.get("reason") == "goal_budget_exhausted"
+              and status_of(t2) == "FAILED" and events(g2)[-1] == "settle"
+              and claude_worker._pending_revision_path(Path(str(cut_revise.get("worktree") or "."))).exists(),
+              f"{cut_revise.get('stage')}:{cut_revise.get('reason')} {cut_revise.get('worktree')}")
+
+        # A read-only report through the bot.
+        claude_lead._run_claude = answer(goal_answer([goal_task(
+            "T1", kind="daily_ai_radar", mode="read_only", title="머리말 문구 예산 점검",
+            paths=["apps/daily-ai-radar/README.md"], worker_request="머리말 문구가 README와 맞는지 본다")]))
+        g7, t7 = new_task("0.50")
+        os.environ["FAKE_WORKER"] = "report"
+        try:
+            short_report = run(t7)
+            short_report_reply = bot._format_reply(short_report)
+            short_report_state, short_report_events = status_of(t7), events(g7)
+            bot._run_command(f"/goal {g7} budget 1")
+            report_done = run(t7)
+        finally:
+            os.environ["FAKE_WORKER"] = "ok"
+        check("goal call: a read-only report the budget cannot cover makes no call and offers a plain /go after a raise",
+              short_report.get("reason") == "goal_budget_exhausted" and short_report.get("read_only") is True
+              and short_report_state == "FAILED" and short_report_events[2:] == [] and f"`/go {t7}` 다시 실행" in short_report_reply,
+              str((short_report.get("reason"), short_report.get("read_only"), short_report_state, short_report_events,
+                   f"`/go {t7}` 다시 실행" in short_report_reply, short_report_reply[-200:])))
+        check("goal call: after the raise the read-only report runs through the ledger at its real cost",
+              report_done.get("ok") is True and status_of(t7) == "DONE" and events(g7)[-2:] == ["reserve", "settle"]
+              and [e["charged_cents"] for e in goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g7, bot.REPO_ROOT).settles] == [10],
+              f"{report_done.get('stage')}:{report_done.get('reason')} {events(g7)}")
+    finally:
+        claude_lead._run_claude, bot.GOAL_PLAN_DIR = real_run_claude, real_plan_dir
+        claude_worker.USAGE_LOG = real_log
+        claude_lead.LEAD_REPO_ROOT = None
+        os.environ["FAKE_WORKER"], os.environ["FAKE_REVIEW"] = "ok", "pass"
+        if previous_state is None:
+            os.environ.pop("FAKE_STATE", None)
+        else:
+            os.environ["FAKE_STATE"] = previous_state
 
 
 def discussion_flow(bot, clone: Path, status_of) -> None:
@@ -3945,6 +4427,7 @@ def bot_flow(clone: Path, worktrees: Path) -> None:
     goal_flow(bot, clone)
     goal_approve_flow(bot, clone, status_of)
     goal_budget_flow(bot, clone)
+    goal_budget_call_flow(bot, clone, status_of)
     discussion_flow(bot, clone, status_of)
     call_flow(bot, clone)
     report_bot_flow(bot, clone, status_of)

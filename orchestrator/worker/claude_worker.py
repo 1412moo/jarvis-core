@@ -28,6 +28,7 @@ Boundaries, all enforced here rather than trusted to the model:
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
 import os
@@ -365,13 +366,18 @@ def timeout_usage(stage: str) -> dict:
     return entry
 
 
-def _append_usage_line(line: dict) -> None:
+def _append_usage_line(line: dict) -> bool:
+    """Append one line to USAGE_LOG. task-0244: True only when the whole line was written; a failed
+    write still changes nothing for the run but the missing line (a call gate reads the result)."""
+
     try:
         USAGE_LOG.parent.mkdir(parents=True, exist_ok=True)
         with USAGE_LOG.open("a", encoding="utf-8") as log:
             log.write(json.dumps(line, ensure_ascii=False) + "\n")
     except OSError as exc:
         print(f"[usage] log write failed ({type(exc).__name__}); the run goes on", file=sys.stderr)
+        return False
+    return True
 
 
 def record_usage(entry: dict, *, task_id: str = "", goal_id: str = "") -> None:
@@ -394,31 +400,63 @@ def _goal_usage_fields() -> dict:
     return {"goal_id": brief.goal_id, "goal_task": brief.goal_task} if brief is not None else {}
 
 
-def _note_usage(stage: str, stdout: str, returncode: int) -> None:
+def _note_usage(stage: str, stdout: str, returncode: int) -> tuple[bool, object]:
     """Add a call's usage to the active run and append it to USAGE_LOG; never changes the run.
-    task-0242: a goal task's line also carries its goal_id and goal_task."""
+    task-0242: a goal task's line also carries its goal_id and goal_task.
+    task-0244: returns (whether the line was written, the call's cost or None) for a call gate."""
 
     active = _ACTIVE_USAGE.get()
     if active is None:
-        return
+        return False, None
     task_id, entries = active
     entry = usage_of(stage, stdout, returncode)
     entries.append(entry)
     line = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "task_id": task_id, **entry,
             **_goal_usage_fields()}
-    _append_usage_line(line)
+    return _append_usage_line(line), entry.get("cost_usd")
 
 
-def _note_timeout(stage: str) -> None:
+def _note_timeout(stage: str) -> bool:
     """task-0242: a call that ran out of time still cost something unknown, so the log gets a line
-    with cost None and reason timeout. The run's own usage list (the Discord reply) is unchanged."""
+    with cost None and reason timeout. The run's own usage list (the Discord reply) is unchanged.
+    task-0244: returns whether the line was written."""
 
     active = _ACTIVE_USAGE.get()
     if active is None:
-        return
+        return False
     line = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "task_id": active[0],
             **timeout_usage(stage), **_goal_usage_fields()}
-    _append_usage_line(line)
+    return _append_usage_line(line)
+
+
+# task-0244: the call gate of the run in progress (a goal task's budget check, given by the bot), or
+# None. Without one every call runs as before. The Worker only calls it; it never reads a budget.
+_ACTIVE_CALL_GATE: contextvars.ContextVar[object | None] = contextvars.ContextVar("jarvis_active_call_gate", default=None)
+
+
+@contextlib.contextmanager
+def _gated_call(stage: str):
+    """task-0244: around one AI call. With a call gate, ask it before the call (a refusal stops the
+    run with its reason, before any process starts) and tell it after the call, in a finally, what
+    the call cost, how it ended and whether its usage line was written. Yields a dict the call fills
+    in (outcome, cost, logged), or None without a gate. A call that ends in an exception is reported
+    with outcome unknown and no usage line."""
+
+    gate = _ACTIVE_CALL_GATE.get()
+    if gate is None:
+        yield None
+        return
+    ticket, reason, detail = gate.before(stage)
+    if ticket is None:
+        raise StageFailure(stage, reason or "call_gate_refused", detail)
+    call = {"outcome": "unknown", "cost": None, "logged": False}
+    try:
+        yield call
+    finally:
+        try:
+            gate.after(ticket, call["cost"], call["outcome"], call["logged"])
+        except Exception:  # noqa: BLE001 - the gate never raises; this keeps the run's own outcome
+            pass
 
 
 # task-0164: one Worker run per machine, across bot processes. The lock is an OS file lock on a
@@ -1450,32 +1488,49 @@ def _existing_attempts(repo_root: Path, worktree_root: Path, task_id: str) -> li
     return sorted(numbers)
 
 
+def _gated_finished(gated: dict | None, stage: str, completed: subprocess.CompletedProcess) -> None:
+    """task-0244: log a finished call's usage as before and tell the call gate what it cost."""
+
+    logged, cost = _note_usage(stage, completed.stdout, completed.returncode)
+    if gated is not None:
+        gated.update(outcome="ok" if completed.returncode == 0 else "error", cost=cost, logged=logged)
+
+
+def _gated_timed_out(gated: dict | None, stage: str) -> None:
+    """task-0244: log a call that ran out of time as before and tell the call gate."""
+
+    logged = _note_timeout(stage)
+    if gated is not None:
+        gated.update(outcome="timeout", logged=logged)
+
+
 def _run_worker(worktree: Path, prompt: str) -> None:
-    try:
-        completed = _run(
-            [
-                *_claude_command(),
-                "-p",
-                "--output-format",
-                "json",
-                "--permission-mode",
-                "acceptEdits",
-                "--allowedTools",
-                WORKER_ALLOWED_TOOLS,
-                "--disallowedTools",
-                WORKER_DISALLOWED_TOOLS,
-                "--tools",
-                WORKER_TOOLS,
-                "--strict-mcp-config",
-            ],
-            cwd=worktree,
-            timeout=WORKER_TIMEOUT_SECONDS,
-            stdin_text=prompt,
-        )
-    except subprocess.TimeoutExpired:
-        _note_timeout("worker")
-        raise StageFailure("worker", "worker_timeout", f"{WORKER_TIMEOUT_SECONDS}s")
-    _note_usage("worker", completed.stdout, completed.returncode)
+    with _gated_call("worker") as gated:
+        try:
+            completed = _run(
+                [
+                    *_claude_command(),
+                    "-p",
+                    "--output-format",
+                    "json",
+                    "--permission-mode",
+                    "acceptEdits",
+                    "--allowedTools",
+                    WORKER_ALLOWED_TOOLS,
+                    "--disallowedTools",
+                    WORKER_DISALLOWED_TOOLS,
+                    "--tools",
+                    WORKER_TOOLS,
+                    "--strict-mcp-config",
+                ],
+                cwd=worktree,
+                timeout=WORKER_TIMEOUT_SECONDS,
+                stdin_text=prompt,
+            )
+        except subprocess.TimeoutExpired:
+            _gated_timed_out(gated, "worker")
+            raise StageFailure("worker", "worker_timeout", f"{WORKER_TIMEOUT_SECONDS}s")
+        _gated_finished(gated, "worker", completed)
     if completed.returncode != 0:
         raise StageFailure("worker", "worker_failed", (completed.stderr or completed.stdout).strip()[:200])
 
@@ -1483,18 +1538,19 @@ def _run_worker(worktree: Path, prompt: str) -> None:
 def _run_reviewer(repo_root: Path, call: str) -> tuple[str, str]:
     """Return (verdict, full report text)."""
 
-    try:
-        review = _run(
-            [*_claude_command(), "-p", "--agent", "reviewer", "--output-format", "json", "--tools", REVIEWER_TOOLS,
-             "--strict-mcp-config", "--allowedTools", *REVIEWER_ALLOWED_TOOLS],
-            cwd=repo_root,
-            timeout=REVIEWER_TIMEOUT_SECONDS,
-            stdin_text=call,
-        )
-    except subprocess.TimeoutExpired:
-        _note_timeout("reviewer")
-        raise StageFailure("reviewer", "reviewer_timeout", f"{REVIEWER_TIMEOUT_SECONDS}s")
-    _note_usage("reviewer", review.stdout, review.returncode)
+    with _gated_call("reviewer") as gated:
+        try:
+            review = _run(
+                [*_claude_command(), "-p", "--agent", "reviewer", "--output-format", "json", "--tools", REVIEWER_TOOLS,
+                 "--strict-mcp-config", "--allowedTools", *REVIEWER_ALLOWED_TOOLS],
+                cwd=repo_root,
+                timeout=REVIEWER_TIMEOUT_SECONDS,
+                stdin_text=call,
+            )
+        except subprocess.TimeoutExpired:
+            _gated_timed_out(gated, "reviewer")
+            raise StageFailure("reviewer", "reviewer_timeout", f"{REVIEWER_TIMEOUT_SECONDS}s")
+        _gated_finished(gated, "reviewer", review)
     text = review.stdout
     try:
         text = str(json.loads(review.stdout).get("result", review.stdout))
@@ -1922,6 +1978,7 @@ def run_pipeline(
     work_kind: str | None = None,
     progress: Callable[[str], None] | None = None,
     goal_brief: GoalBrief | None = None,
+    call_gate: object | None = None,
 ) -> WorkerRunResult:
     """Run the whole slice once for one registry kind (Studyroom by default). Never raises.
 
@@ -1937,6 +1994,8 @@ def run_pipeline(
         return _unknown_kind_result(task_id, str(work_kind), record_result)
     token = _ACTIVE_WORK_KIND.set(kind)
     brief_token = _ACTIVE_GOAL_BRIEF.set(goal_brief)
+    # task-0244: a goal task's call gate (the bot gives one only with a goal brief).
+    gate_token = _ACTIVE_CALL_GATE.set(call_gate)
     usage: list[dict] = []
     usage_token = _ACTIVE_USAGE.set((task_id, usage))
     try:
@@ -1954,6 +2013,7 @@ def run_pipeline(
         )
     finally:
         _ACTIVE_USAGE.reset(usage_token)
+        _ACTIVE_CALL_GATE.reset(gate_token)
         _ACTIVE_GOAL_BRIEF.reset(brief_token)
         _ACTIVE_WORK_KIND.reset(token)
     result.work_kind = kind.name
@@ -2290,6 +2350,7 @@ def revise_candidate(
     work_kind: str | None = None,
     progress: Callable[[str], None] | None = None,
     goal_brief: GoalBrief | None = None,
+    call_gate: object | None = None,
 ) -> WorkerRunResult:
     """task-0220: `/go <id> revise <instruction>`, a new Owner-approved run on the waiting attempt.
 
@@ -2305,6 +2366,8 @@ def revise_candidate(
         return result
     token = _ACTIVE_WORK_KIND.set(kind)
     brief_token = _ACTIVE_GOAL_BRIEF.set(goal_brief)
+    # task-0244: a goal task's call gate (the bot gives one only with a goal brief).
+    gate_token = _ACTIVE_CALL_GATE.set(call_gate)
     usage: list[dict] = []
     usage_token = _ACTIVE_USAGE.set((task_id, usage))
     try:
@@ -2323,6 +2386,7 @@ def revise_candidate(
         )
     finally:
         _ACTIVE_USAGE.reset(usage_token)
+        _ACTIVE_CALL_GATE.reset(gate_token)
         _ACTIVE_GOAL_BRIEF.reset(brief_token)
         _ACTIVE_WORK_KIND.reset(token)
     result.work_kind = kind.name
@@ -2343,6 +2407,7 @@ def recheck_candidate(
     work_kind: str | None = None,
     progress: Callable[[str], None] | None = None,
     goal_brief: GoalBrief | None = None,
+    call_gate: object | None = None,
 ) -> WorkerRunResult:
     """task-0220: `/go <id> recheck`, a fresh Reviewer and QA on the waiting candidate. No Worker.
 
@@ -2358,6 +2423,8 @@ def recheck_candidate(
         return result
     token = _ACTIVE_WORK_KIND.set(kind)
     brief_token = _ACTIVE_GOAL_BRIEF.set(goal_brief)
+    # task-0244: a goal task's call gate (the bot gives one only with a goal brief).
+    gate_token = _ACTIVE_CALL_GATE.set(call_gate)
     usage: list[dict] = []
     usage_token = _ACTIVE_USAGE.set((task_id, usage))
     try:
@@ -2373,6 +2440,7 @@ def recheck_candidate(
         )
     finally:
         _ACTIVE_USAGE.reset(usage_token)
+        _ACTIVE_CALL_GATE.reset(gate_token)
         _ACTIVE_GOAL_BRIEF.reset(brief_token)
         _ACTIVE_WORK_KIND.reset(token)
     result.work_kind = kind.name
@@ -2638,31 +2706,32 @@ def _accept_candidate(
 def _run_report_worker(worktree: Path, prompt: str) -> str:
     """task-0201: one read-only Worker call; returns its answer text."""
 
-    try:
-        completed = _run(
-            [
-                *_claude_command(),
-                "-p",
-                "--output-format",
-                "json",
-                "--permission-mode",
-                "plan",
-                "--allowedTools",
-                REPORT_TOOLS,
-                "--disallowedTools",
-                REPORT_DISALLOWED_TOOLS,
-                "--tools",
-                REPORT_TOOLS,
-                "--strict-mcp-config",
-            ],
-            cwd=worktree,
-            timeout=WORKER_TIMEOUT_SECONDS,
-            stdin_text=prompt,
-        )
-    except subprocess.TimeoutExpired:
-        _note_timeout("worker")
-        raise StageFailure("worker", "worker_timeout", f"{WORKER_TIMEOUT_SECONDS}s")
-    _note_usage("worker", completed.stdout, completed.returncode)
+    with _gated_call("worker") as gated:
+        try:
+            completed = _run(
+                [
+                    *_claude_command(),
+                    "-p",
+                    "--output-format",
+                    "json",
+                    "--permission-mode",
+                    "plan",
+                    "--allowedTools",
+                    REPORT_TOOLS,
+                    "--disallowedTools",
+                    REPORT_DISALLOWED_TOOLS,
+                    "--tools",
+                    REPORT_TOOLS,
+                    "--strict-mcp-config",
+                ],
+                cwd=worktree,
+                timeout=WORKER_TIMEOUT_SECONDS,
+                stdin_text=prompt,
+            )
+        except subprocess.TimeoutExpired:
+            _gated_timed_out(gated, "worker")
+            raise StageFailure("worker", "worker_timeout", f"{WORKER_TIMEOUT_SECONDS}s")
+        _gated_finished(gated, "worker", completed)
     if completed.returncode != 0:
         raise StageFailure("worker", "worker_failed", (completed.stderr or completed.stdout).strip()[:200])
     text = completed.stdout
@@ -2687,6 +2756,7 @@ def run_report(
     record_result: Callable[[bool, str], tuple[bool, str]] | None = None,
     progress: Callable[[str], None] | None = None,
     goal_brief: GoalBrief | None = None,
+    call_gate: object | None = None,
 ) -> WorkerRunResult:
     """task-0201: one read-only check and report. Never raises.
 
@@ -2697,6 +2767,8 @@ def run_report(
 
     usage: list[dict] = []
     brief_token = _ACTIVE_GOAL_BRIEF.set(goal_brief)
+    # task-0244: a goal task's call gate (the bot gives one only with a goal brief).
+    gate_token = _ACTIVE_CALL_GATE.set(call_gate)
     usage_token = _ACTIVE_USAGE.set((task_id, usage))
     try:
         result = _run_report(
@@ -2709,6 +2781,7 @@ def run_report(
         )
     finally:
         _ACTIVE_USAGE.reset(usage_token)
+        _ACTIVE_CALL_GATE.reset(gate_token)
         _ACTIVE_GOAL_BRIEF.reset(brief_token)
     result.usage = usage
     return result
