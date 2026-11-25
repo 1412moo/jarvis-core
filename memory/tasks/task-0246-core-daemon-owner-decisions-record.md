@@ -2,11 +2,12 @@
 
 - id: `task-0246-core-daemon-owner-decisions-record`
 - title: `Core 데몬 방향 Owner 결정(D-1·D-3·D-8)과 Buzz Phase 2 대기 항목 종결을 master-plan과 설계 문서에 반영 (문서만)`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-25 11:53 UTC`
-- updated_at: `2026-11-25 13:50 UTC`
+- updated_at: `2026-11-25 14:55 UTC`
 - summary: `task-0245 설계의 Owner 결정 D-1(Core 데몬 방향 채택, task-0038 §6 ②④⑤ 종결), D-3(감사 기록은 역할만), D-8(S1은 표준 라이브러리 SSE)과 Buzz Phase 2 대기 항목 종결, Manager reporting next package ID 변경을 master-plan과 설계 문서에 반영한다. 코드·감사 스키마·테스트는 바꾸지 않는다. Owner 범위 승인 뒤 문서를 수정했고 Reviewer와 QA를 거친다.`
+- completion_evidence: `candidate ac28198238043373d6dde7a977e0b5f72a1788a1 (retry 1, repair 1): Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, summary quotes, SOP validator, no-secrets, Console self-test and smoke, intake smoke, Discord self-check suite, Radar and Studyroom smoke); Owner final approval`
 - source_command: `Owner 지시: task-0246 등록 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -287,3 +288,37 @@ Owner가 `/jarvis-self-review task-0246-core-daemon-owner-decisions-record afa55
 | A56 | Owner 결정 (원문, 범위 승인) | "승인된 문서 범위를 벗어나는 수정은 하지 마세요." | 코드, 감사 스키마와 테스트, 다른 task 기록, `reports/`를 바꾸지 않았다 |
 | A57 | Owner 결정 (원문, 범위 승인) | "이번 승인에는 코드 구현, 봇 수정·재시작, 외부 연결, push는 포함되지 않습니다." | 코드 구현, 봇 수정·재시작, 외부 연결, push를 하지 않았다 |
 | A58 | Owner 결정 (원문, 범위 승인) | "최종 결과를 보고하고 대기하세요." | QA 뒤 결과를 보고하고 기다린다 |
+| A59 | Owner 결정 (원문, 최종 승인) | "task-0246을 최종 승인할지(승인), 보류할지(보류) 알려 주세요." | A60 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A60 | Owner 결정 (원문, 최종 승인) | "승인" | 최종 승인. Complete와 main ff-only 반영까지이며, push와 봇 재시작은 포함하지 않는다 |
+
+## Reviewer 2차 (candidate `ac28198238043373d6dde7a977e0b5f72a1788a1`, repair 1)
+
+- 판정: PASS, findings 없음.
+- Reviewer가 스스로 밝힌 이탈 2건: 허용 형식 밖의 읽기 전용 `git grep`을 썼다(정규식 `|`로 패턴을 합침, `-m` 옵션). 둘 다 읽기만 했고 판정 근거에는 영향이 없다.
+
+## QA 결과 (candidate `ac28198238043373d6dde7a977e0b5f72a1788a1`)
+
+- 저장소 밖 새 detached worktree를 candidate에 두고 돌렸다. HEAD는 candidate였고, 실행 전 작업 트리는 깨끗했다(ignored 포함). baseline 대비 변경 파일은 4개로 owned 범위 안이었고, `jarvis.bat`은 트리에 없었다.
+- 모두 통과했다.
+  - `git diff --check`, 사전 점검 `--require-quotes` PASS, `check_summary_quotes` ALL_QUOTED, SOP validator PASS, `check_no_secrets.py` PASS
+  - Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0
+- Console `read_master_plan_snapshot()`은 next package를 `core-daemon-s1-sse-v0.1`로 읽었다. 500자에 가장 가까운 필드는 `Current milestone` 483자와 `Recent completed` 497자다. `Recent completed`는 이번 task에서 바꾸지 않았다.
+- master-plan 크기는 candidate blob 기준 54,371바이트다(한도 128,000). "Implementer 검증"의 54,210바이트와 485자는 Self-review 수정 전에 잰 값이다.
+- 문서만 바뀐 task라 가장 가벼운 충분한 방법에서 Worker smoke와 Research Council smoke는 뺐다.
+- 실행 뒤 QA worktree에 새 파일이 없었고(ignored 포함), worktree를 지웠다.
+- 실제 `claude` 호출, 봇 실행·재시작, 외부 연결, push, main 반영은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(결과물 자체가 문서다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0246을 최종 승인할지(승인), 보류할지(보류) 알려 주세요.
+
+[Owner 답]
+승인
+```
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence로 completion_evidence를 남겼다(Preview 확인 뒤 Confirm). 이어서 Console Complete Preview(DOING → DONE)를 확인하고 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않았고, worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. push와 봇 재시작은 하지 않는다.
