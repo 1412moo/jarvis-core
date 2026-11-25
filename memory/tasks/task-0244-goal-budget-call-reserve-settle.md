@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-24 04:49 UTC`
-- updated_at: `2026-11-25 05:10 UTC`
+- updated_at: `2026-11-25 05:30 UTC`
 - summary: `목표 예산 통제 2단계. 목표 task 실행의 Worker·Reviewer·읽기 전용 보고 호출마다 직전에 예산 장부에 예약(reserve)을, 끝나면 정산(settle, usage_logged 포함)을 남기고, 매 호출 직전에 장부와 실제 사용량 기록을 다시 읽어 예산 부족, 사용량 기록 실패, 미정산 예약, 사용량 기록 불일치가 있으면 호출을 막는다. 차단은 새 실행과 봇 재시작 뒤에도 유지되고 자동 복구는 없다. 실행 전 차단(_run_go), /work, 팀장 호출, 사용량 기록 형식은 바꾸지 않는다.`
 - source_command: `Owner 지시: 목표 예산 2단계 task 등록안 승인 (Claude Code 세션)`
 
@@ -24,7 +24,7 @@
 | 항목 | 값 |
 | --- | --- |
 | baseline | `b1a34a41a35555156b89af311d43f81ef0fa3e7c` (구현 시작 시점 main HEAD, 등록 커밋. origin/main보다 1커밋 앞, 미push) |
-| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=0` (SOP §5 기본값) |
+| budget | `retry_budget=1`, `retry_count=0`, `repair_budget=1`, `repair_count=1` (SOP §5 기본값, repair 1 뒤) |
 | 작업 위치 | 저장소 밖 worktree `jarvis-core-worktrees/task-0244-goal-budget-calls`, 브랜치 `work/task-0244-goal-budget-calls`. main 체크아웃은 그대로 둔다 |
 
 ## Owner 결정 (원문, 구현 범위 승인)
@@ -123,6 +123,8 @@ task 등록 승인해
 | A19 | Owner 결정 (원문, 2단계 정책) | "따라서 첫 예약 시각 이후 해당 목표의 Worker·Reviewer 사용량 줄 수와 `usage_logged=true` 정산 수가 정확히 같아야 통과하도록 하는 것이 더 안전합니다." | `usage_log_check`가 `count != logged`면 막는다. smoke "the call lines since the first reserve must match the logged settles exactly" |
 | A20 | Owner 결정 (원문, 2단계 정책) | "다만 기존 사용량 기록 형식에 호출 ID가 없으므로 완벽한 개별 호출 대조는 아닙니다." | 개수만 비교한다 |
 | A21 | Owner 결정 (원문, 2단계 정책) | "이 한계는 문서에 명시해야 합니다." | SOP 호출별 예산 문단, `usage_log_check` docstring, 이 기록의 범위안 B와 예상 위험에 적었다 |
+| A24 | Owner 결정 (원문, task 등록 승인) | "질문 바로 앞의 보고는 사용량 기록 대조 조건을 "첫 예약 이후 이 목표의 Worker·Reviewer 사용량 줄 수가 usage_logged=true 정산 수와 정확히 같을 때만 통과"로 바꾸고, 호출 id가 없어 개수만 비교한다는 한계를 문서에 적겠다고 한 2단계 등록안 보완본이었다. 등록 승인을 받으면 task 기록만 만들고 구현은 별도의 범위 승인 뒤에 시작한다고 했다." | 등록 승인이 묶인 조건은 정확한 개수 대조와 개수만 비교한다는 한계의 문서화다. 충족은 A19~A21. 구현은 A4의 범위 승인 뒤에 시작했다(repair 1) |
+| A25 | Owner 결정 (원문, 2단계 정책) | "이전에 확정한 목표 예산 정책(task-0243 기록의 "Owner 결정 (원문, 목표 예산 정책)" 블록: 호출 사이 검사, 이미 시작한 호출은 완료, reserve/settle 기준 사용액, Worker $0.60·Reviewer $0.35, timeout·비용 미확정은 예약액 확정, 사용량 기록 실패 시 다음 호출 차단, 자동 재개 없음, 우회 명령 없음, `/work` 제외)은 그대로 적용한다." | 항목별 충족(repair 1): 호출 사이 검사는 `_gated_call`이 세 호출 함수에서 호출 직전에 `before`를 부른다. 이미 시작한 호출은 끝까지 두며 `before`는 다음 호출 전에만 돈다. 사용액은 `spent_cents`(정산 확정액 + 정산 없는 예약)다. 예약액은 `RESERVE_CENTS`(worker 60, reviewer 35)이고 reserve 줄은 그 금액이어야 읽힌다(repair 1). timeout·비용 미확정·예외는 `charge_for`가 예약액으로 확정한다. 사용량 기록 실패는 다음 호출을 막는다(A8). 증액은 아무것도 실행하지 않는다(smoke "a raise starts nothing by itself"). 우회 명령은 없다. `/work`에는 gate가 없다(`_run_worker_job`, 목표 지시 묶음이 있을 때만) |
 
 ## 범위안 (등록 시점, 구현 범위 승인으로 확정)
 
@@ -246,4 +248,21 @@ Owner가 worktree에서 `/jarvis-self-review task-0244-goal-budget-call-reserve-
 7. (minor) 범위안 B의 `after(ticket, cost, timed_out, usage_logged)`와 코드의 `after(ticket, cost_usd, outcome, usage_logged)`가 달랐는데 Manager 해석에 없었다. 고침: Manager 해석에 한 줄을 더하고 A22의 해석 줄 수를 고쳤다.
 8. (minor) 구현 절이 Implementer 검증을 "아래"라고 했지만 위에 있다. 고침: "위"로 고쳤다.
 
-고친 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0(마지막 smoke 뒤 출력을 버린 한 번의 실행이 rc=1이었고, 봇 코드가 같은 상태에서 다시 돌린 네 번은 모두 rc=0·112개 통과였다. 그 한 번의 원인은 출력이 없어 확인하지 못했다), `check_no_secrets.py` PASS, `git diff --check` 통과, Worker smoke `total=958 failed=0`(새 검사 9개, 같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로, 임시 폴더는 지움), preflight `--require-quotes` PASS였다. 고치는 중 두 번의 smoke에서 새 검사 하나(읽기 전용 보고)가 증액 뒤 재실행의 상태를 읽어 실패했고, 첫 실행 직후의 상태를 읽도록 검사를 고쳤다(코드 변경 없음).
+고친 뒤 SOP validator PASS, Discord `--self-check-suite` rc=0(마지막 smoke 뒤 출력을 버린 한 번의 실행이 rc=1이었고, 다시 돌린 네 번은 모두 rc=0·112개 통과였다. 원인은 repair 1에서 확인했다: 이 기록의 `updated_at`이 기록 수정 스크립트의 자리표시자인 채로 self-check가 돌아, self-check 안의 discord-intake smoke가 `task_file_invalid_updated_at`으로 실패했다. 코드 문제가 아니다), `check_no_secrets.py` PASS, `git diff --check` 통과, Worker smoke `total=958 failed=0`(새 검사 9개, 같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로, 임시 폴더는 지움), preflight `--require-quotes` PASS였다. 고치는 중 두 번의 smoke에서 새 검사 하나(읽기 전용 보고)가 증액 뒤 재실행의 상태를 읽어 실패했고, 첫 실행 직후의 상태를 읽도록 검사를 고쳤다(코드 변경 없음).
+
+## Reviewer (candidate `88d13bd3795b735c6efe2a76b586e07f891332df`)
+
+FINDINGS(major 1, minor 3), self_deviations 없음.
+
+1. (major) 2단계 정책 블록 끝의 이전 정책 문단(task-0243 정책을 그대로 적용)을 인용하고 충족을 적은 Manager 요약 행이 없었다. 처리: A25를 더했다.
+2. (minor) task 등록 승인 블록의 맥락 문단을 인용한 행이 없었다. 처리: A24를 더했다.
+3. (minor) reserve 줄의 `amount_cents`가 그 단계의 예약액(60 또는 35)과 달라도 읽혔다. 등록 설계는 "`amount_cents`(60 또는 35)"다. 처리: 읽기 검사가 `RESERVE_CENTS[stage]`와 같은지 본다. smoke 사례를 더했다.
+4. (minor) reserve의 `stage`가 목록·객체이면 `in RESERVE_CENTS`가 TypeError를 내 `read_ledger`의 "Never raises"를 어겼다(`event`도 baseline부터 같은 모양). 처리: 둘 다 문자열인지 먼저 본다. smoke 사례를 더했다.
+
+## Repair 1
+
+- `goal_budget.py`: `_line_error`가 `event`와 reserve의 `stage`가 문자열인지 먼저 보고, reserve의 `amount_cents`가 `RESERVE_CENTS[stage]`와 같아야 통과한다.
+- `run_smoke_tests.py`: 손상 사례 3개(단계와 다른 예약 금액, 목록인 stage, 목록인 event)를 기존 손상 검사에 더했다.
+- 이 기록: A24·A25, 기준선 budget 행, 이 절과 Reviewer 절, updated_at.
+- `repair_budget=1`, `repair_count=1`. 이전 Reviewer 결과는 무효이며 새 candidate에 Reviewer → QA를 다시 한다.
+- repair 뒤 Worker smoke `total=958 failed=0`(새 손상 사례 3개는 기존 손상 검사 하나에 들어감, 같은 임시 경로, 실제 reports 폴더 140개·사용량 기록 24줄·계획 파일 10개·운영 예산 장부 폴더 없음 그대로), discord-intake smoke rc=0, Discord `--self-check-suite` 두 번 rc=0, preflight `--require-quotes` PASS. 그 전의 self-check 두 번 rc=1은 이 기록의 `updated_at` 자리표시자를 채우기 전에 돌린 것이었다(위 Self-review 절의 같은 원인).

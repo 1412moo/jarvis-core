@@ -3530,6 +3530,10 @@ def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
         "a second settle of one call": dict(settle, seq=len(lines) + 1),
         "a reserve whose call id repeats": dict(reserve, seq=len(lines) + 1),
         "a settle without its reserve": dict(settle, seq=len(lines) + 1, call_id="f" * 32),
+        # task-0244 repair 1: a reserve of another amount than its stage's, and values that are not text.
+        "a reserve whose amount is not its stage's": dict(reserve, seq=len(lines) + 1, call_id="e" * 32, amount_cents=1),
+        "a reserve whose stage is a list": dict(reserve, seq=len(lines) + 1, call_id="d" * 32, stage=["worker"]),
+        "an event that is a list": dict(reserve, seq=len(lines) + 1, call_id="c" * 32, event=["reserve"]),
     }
     states = {}
     for name, extra in bad.items():

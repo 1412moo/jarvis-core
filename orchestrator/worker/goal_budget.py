@@ -208,7 +208,7 @@ def _line_error(entry: object, seq: int, goal_id: str, budget: int | None, calls
     if not isinstance(entry, dict):
         return "not_an_object"
     event = entry.get("event")
-    if event not in EVENT_KEYS:
+    if not isinstance(event, str) or event not in EVENT_KEYS:
         return "unknown_event"
     if set(entry) != COMMON_KEYS | EVENT_KEYS[event]:
         return "keys"
@@ -237,9 +237,13 @@ def _line_error(entry: object, seq: int, goal_id: str, budget: int | None, calls
             return "call_id_repeated"
         if not isinstance(entry["task_id"], str) or not TASK_ID_PATTERN.fullmatch(entry["task_id"]):
             return "task_id"
-        if entry["stage"] not in RESERVE_CENTS:
+        if not isinstance(entry["stage"], str) or entry["stage"] not in RESERVE_CENTS:
             return "stage"
-        return "" if _cents(entry["amount_cents"]) is not None else "amount"
+        # task-0244 repair 1: a reserve holds exactly its stage's fixed amount.
+        amount = entry["amount_cents"]
+        if isinstance(amount, bool) or amount != RESERVE_CENTS[entry["stage"]]:
+            return "amount"
+        return ""
     if event == "settle":
         call = calls.get(entry["call_id"]) if isinstance(entry["call_id"], str) else None
         if call is None:
