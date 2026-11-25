@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-25 07:24 UTC`
-- updated_at: `2026-11-25 08:40 UTC`
+- updated_at: `2026-11-25 09:05 UTC`
 - summary: `Discord 봇 프로세스가 품고 있는 명령 처리와 Worker 실행을 독립 Core 데몬으로 옮기고 자체 앱·Web UI·모바일·Discord를 그 클라이언트로 두는 구조를 설계 문서 하나로 정리한다. 코드와 기준 문서는 바꾸지 않고, 기준 문서 변경은 제안으로만 남긴다. Owner 범위 승인 뒤 설계 문서를 작성했고 Reviewer와 QA를 거친다.`
 - source_command: `Owner 지시: Core 데몬 전환 설계 task 등록안 승인 (Claude Code 세션)`
 
@@ -153,6 +153,27 @@ Owner가 `/jarvis-self-review task-0245-core-daemon-architecture-design 77e41907
 | 검사 | 결과 |
 | --- | --- |
 | `scripts/check_task_record.py --require-quotes` | 첫 재점검에서 C6 위반 1건(라벨 행 "[Manager 질문]", "[Owner 답]" 미인용). 라벨 행을 L1·L2로 되살린 뒤 violations=0, PASS |
+| `git diff --cached --check` | 출력 없음 |
+| `scripts/check_no_secrets.py` | PASS |
+| `scripts/validate_multi_agent_sop.py` | negative_failures=0, PASS |
+
+## Reviewer 1차 (candidate `d0da875f88077e1bd2e7e69b0588790abb473caf`)
+
+verdict FINDINGS, minor 2건. Reviewer PASS는 QA PASS·승인·release 권한이 아니다.
+
+| # | 지적 | Repair |
+| --- | --- | --- |
+| 1 | 2.2의 `claude_lead.py`·`task_file_writer.py` 행, 3.1 Gateway 행의 Console 패턴, 9절 `goal_budget.py` 모듈 주석에 줄 근거가 없다 | 각각 `claude_lead.py:19-35`, `run_web_app.py:65`, `run_web_app.py:4681`·`:4248-4252`·`:3170`, `goal_budget.py:17-18`을 baseline에서 확인해 넣었다 |
+| 2 | 5.2의 `/run`·`/retry` 행이 빈 줄 때문에 표 밖에 있다 | 빈 줄을 지워 scope 표의 행으로 넣었다 |
+
+Manager가 repair budget 안에서 처리했다: `repair_count` 0 → 1 (`repair_budget=1` 소진). 이전 Reviewer 결과는 무효이고 새 candidate에 Reviewer → QA를 다시 한다.
+
+Reviewer가 미확인으로 남긴 항목 가운데 `50cb38f`..`77e4190` 차이(A6 근거)는 Manager가 `git diff --name-status`로 확인했고, 결과는 아래 재점검 표에 적는다.
+
+| 검사 (repair 뒤, staged) | 결과 |
+| --- | --- |
+| `git diff --name-status 50cb38f 77e4190` | `A memory/tasks/task-0245-core-daemon-architecture-design.md` 한 줄. A6 해석의 근거 |
+| `scripts/check_task_record.py --require-quotes` | violations=0, PASS |
 | `git diff --cached --check` | 출력 없음 |
 | `scripts/check_no_secrets.py` | PASS |
 | `scripts/validate_multi_agent_sop.py` | negative_failures=0, PASS |

@@ -46,9 +46,9 @@ Discord 메시지
 | --- | --- | --- |
 | 명령 처리 | `_run_command(command_text) -> dict` (`bot_minimal.py:4464`) | 입력은 문자열, 출력은 dict. Discord 객체를 받지 않는다 |
 | 승인 파이프라인의 신원 | 게이트만 `author_id`를 보고 `_run_command`는 받지 않는다(`bot_minimal.py:6559` 주석, master-plan P2-4 서술) | 신원 판정은 게이트 한 곳에 모여 있다 |
-| Worker·팀장·Reviewer·QA | `orchestrator/worker/claude_worker.py`, `claude_lead.py` | Discord를 import하지 않는다. Discord는 주석과 `SAFETY_KERNEL_PATHS`(`claude_worker.py:173`)에만 나온다 |
+| Worker·팀장·Reviewer·QA | `orchestrator/worker/claude_worker.py`, `claude_lead.py` | Discord를 import하지 않는다(`claude_lead.py:19-35`의 import는 표준 라이브러리, `claude_worker`, `goal_plan`, `policy_gate`뿐). Discord는 주석과 `SAFETY_KERNEL_PATHS`(`claude_worker.py:173`)에만 나온다 |
 | 목표 예산 | `goal_budget.RunGate` (`orchestrator/worker/goal_budget.py:539`) | 봇은 RunGate를 만들어 넘길 뿐이다(`bot_minimal.py:3594`) |
-| task 상태 | `memory/tasks/*.md`, `orchestrator/discord-intake/task_file_writer.py` | 파일 기준. Console도 같은 파일을 쓴다 |
+| task 상태 | `memory/tasks/*.md`, `orchestrator/discord-intake/task_file_writer.py` | 파일 기준. Console도 같은 writer를 import해 쓴다(`apps/jarvis-console/run_web_app.py:65`) |
 | 사용량 기록 | `USAGE_LOG` (`claude_worker.py:317`) | 저장소 밖 JSONL |
 
 ### 2.3 Discord에 묶인 것
@@ -71,7 +71,7 @@ Discord 메시지
 
 | 계층 | 책임 | 재사용 |
 | --- | --- | --- |
-| Gateway | 연결 수락, 기기 인증, scope 판정, Origin·크기 검사, idempotency | Console의 local-only·Origin 검사·1회용 토큰 패턴 |
+| Gateway | 연결 수락, 기기 인증, scope 판정, Origin·크기 검사, idempotency | Console의 local-only(`run_web_app.py:4681`)·Origin 검사(`:4248-4252`)·1회용 토큰(`TaskTransitionRegistry` `:3170`) 패턴 |
 | Command | 명령 문자열 → 결과 dict | `_run_command`와 `_run_*` 핸들러 (추출) |
 | Approval | 승인이 필요한 명령의 최종 판정 지점 | `_authorize_command`의 fail-closed 계약 |
 | Job | Worker·팀장·목표 작업의 실행, 잠금, 복구 | `_run_worker_job`, `_acquire_worker_locks` (`:1816`), 프로세스 잠금 (`claude_worker.py:464`), worker marker (`:527`) |
@@ -157,7 +157,6 @@ token과 해시는 비밀 정보다. AGENTS.md 원칙 5에 따라 저장소에 �
 | `read` | 상태·task·이벤트 읽기 | `/status`, `/report`, 진행 화면 |
 | `operate` | task 만들기, 계획 요청 | `/task`, `/work`, `/plan`, `/goal <목표>` |
 | `approve` | 실행 시작과 최종 승인 | `/go`, `/go <id> accept`, `/approve`, `/goal <id> approve` |
-
 | 없음 | 폐기된 명령 | `/run`, `/retry` (task-0179에서 폐기, 아무것도 바꾸지 않음) |
 
 `approve`는 PC 화면에 먼저만 준다. 모바일 기기는 S4까지 `read`만 받는다. 지금 `PRIVILEGED_COMMANDS`
@@ -246,7 +245,7 @@ D1을 개정해야 한다. S1·S2의 Web UI는 승인 동작 없이 읽기와 ta
   결과를 그대로 보여준다. 이 명령의 scope가 정해지기 전(D-9)에는 `read`만 받은 기기에
   예산을 보여주지 않는다.
 - 표시할 때 `cost_usd`가 API 가격 추정치이지 구독 청구액이 아니라는 점을 함께 적는다
-  (`goal_budget.py` 모듈 주석).
+  (`goal_budget.py:17-18` 모듈 주석).
 
 ## 10. 기준 문서 변경안 (제안만, 이번 task에서 바꾸지 않음)
 
