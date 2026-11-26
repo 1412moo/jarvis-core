@@ -111,16 +111,17 @@ def accepted_payload(result: dict[str, Any], work_kinds: Iterable[str]) -> dict[
     return payload
 
 
-def progress_payload(stage: Any, repairs: Any, detail: Any = None) -> dict[str, Any]:
-    """B-5: stage, repairs (an int of 0 or more) and, for "review", review_pass. The detail itself
-    (Reviewer excerpt, changed files, test summary) is read only for the PASS verdict and never sent."""
+def progress_payload(stage: Any, repairs: Any, review_pass: Any = None) -> dict[str, Any]:
+    """B-5: stage, repairs (an int of 0 or more) and, for "review", review_pass (a bool). The progress
+    detail (Reviewer excerpt, changed files, test summary) is never passed in: the caller hands over
+    only whether the verdict was PASS."""
 
     checked_stage = _enum(stage, PROGRESS_STAGES)
     payload: dict[str, Any] = {"stage": checked_stage}
     if isinstance(repairs, int) and not isinstance(repairs, bool) and repairs >= 0:
         payload["repairs"] = repairs
-    if checked_stage == "review" and isinstance(detail, str):
-        payload["review_pass"] = detail.partition(":")[0].strip() == "PASS"
+    if checked_stage == "review" and isinstance(review_pass, bool):
+        payload["review_pass"] = review_pass
     return payload
 
 

@@ -3797,7 +3797,9 @@ def _make_progress(task_id: str, send: Callable[[str], None]) -> Callable[..., N
         line = _progress_line(task_id, stage, repairs, detail)
         if line is None:
             return
-        _publish_event("job.progress", task_id, lambda: event_stream.progress_payload(stage, repairs, detail))
+        # Only whether a review verdict is PASS crosses to the event side, never the detail itself.
+        review_pass = detail.partition(":")[0].strip() == "PASS" if stage == "review" and detail else None
+        _publish_event("job.progress", task_id, lambda: event_stream.progress_payload(stage, repairs, review_pass))
         try:
             send(line)
         except Exception as exc:  # noqa: BLE001 - a lost progress line never stops the run

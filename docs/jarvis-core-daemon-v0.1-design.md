@@ -155,13 +155,13 @@ S1에서 정한 값(task-0248 Owner 결정, 구현 `orchestrator/core-daemon/eve
   않고, 다시 받기는 `Last-Event-ID`로만 한다. 봇 재시작으로 `seq`가 다시 1부터 시작해 `Last-Event-ID`가 최신 `seq`보다
   크면 버퍼 전체를 보낸다. `GET`이 아닌 메서드는 모두 `405`, 다른 경로는 `404`, 다른 `Host`·`Origin`은 `403`이다.
 - 발행은 버퍼 잠금과 연결별 잠금을 각각 0.1초까지만 기다린다. 버퍼 잠금을 못 얻으면 그 이벤트를 버리고, 연결별 잠금을
-  못 얻으면 그 연결을 끊는다(클라이언트는 `Last-Event-ID`로 다시 붙는다). `job.accepted`는 이벤트 루프에서, 나머지는
-  Worker 스레드에서 발행하며, 최악의 대기는 잠금 0.1초 × (동시 연결 4개 + 1)이다.
+  못 얻으면 그 연결을 끊는다(클라이언트는 `Last-Event-ID`로 다시 붙는다). `job.accepted`와 `job.finished`는 이벤트 루프에서,
+  `job.progress`는 Worker 스레드에서 발행하며, 어느 쪽이든 최악의 대기는 잠금 0.1초 × (동시 연결 4개 + 1)이다.
 - 버퍼는 메모리만 쓴다. 전체 1,000개(가장 오래된 것을 버린다), 연결별 송신 대기 100개(넘친 연결은 끊는다), 동시 연결
   4개(넘는 새 연결은 `503`과 `Retry-After: 5`, 열린 연결은 그대로)다. keep-alive는 15초마다 보낸다.
 - 리스너는 늘 켜고 새 환경 변수를 두지 않는다. 포트를 열지 못하면 로그만 남기고 봇은 계속 돈다.
 - payload는 허용 필드만 담고, 목록 밖 값은 `unknown`으로 바꾼다. `job.accepted`: `work_kind`, `mode`, `retry`·`resume`·
-  `accept`·`read_only`. `job.progress`: `stage`, `repairs`(0 이상의 정수), `review_pass`(`review` 단계만).
+  `accept`·`read_only`. `job.progress`: `stage`, `repairs`(0 이상의 정수), `review_pass`(`review` 단계만, 봇이 판정이 PASS인지만 넘긴다).
   `job.finished`: `ok`, `result_type`, `stage`, `reason`. Discord 진행 줄과 달리 Reviewer 지적 발췌, 파일 목록, 테스트 요약,
   Owner 요청 원문, 예외 메시지는 넣지 않는다. S1은 `/work`·`/go` Worker 작업만 보내고 팀장·목표 작업은 보내지 않는다.
 

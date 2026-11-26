@@ -302,10 +302,13 @@ def test_payload_allow_lists() -> None:
     _assert(es.progress_payload("not_a_stage", 2) == {"stage": "unknown", "repairs": 2}, "progress unknown stage")
     for bad in (-1, True, "3", 1.5, None):
         _assert("repairs" not in es.progress_payload("qa", bad), f"repairs {bad!r} was sent")
-    review_fail = es.progress_payload("review", 1, "FINDINGS: SECRET-EXCERPT in a.py")
+    review_fail = es.progress_payload("review", 1, False)
     _assert(review_fail == {"stage": "review", "repairs": 1, "review_pass": False}, f"review findings: {review_fail}")
-    _assert(es.progress_payload("review", 0, "PASS")["review_pass"] is True, "review PASS")
-    repaired = es.progress_payload("repaired", 1, "a.py, b.py | tests: SECRET-SUMMARY")
+    _assert(es.progress_payload("review", 0, True)["review_pass"] is True, "review PASS")
+    for bad in ("PASS", "FINDINGS: SECRET-EXCERPT", 1, None):
+        _assert("review_pass" not in es.progress_payload("review", 0, bad), f"review_pass {bad!r} was sent")
+    _assert("review_pass" not in es.progress_payload("qa", 0, True), "review_pass outside the review stage")
+    repaired = es.progress_payload("repaired", 1)
     _assert(repaired == {"stage": "repaired", "repairs": 1}, f"repaired: {repaired}")
 
     finished = es.finished_payload(
