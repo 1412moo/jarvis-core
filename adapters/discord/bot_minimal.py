@@ -21,9 +21,11 @@ import json
 import unicodedata
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -82,6 +84,18 @@ import goal_plan  # noqa: E402  (task-0229: approve reads a plan file back throu
 import goal_budget  # noqa: E402  (task-0243: the goal budget ledger, outside the repository)
 import policy_gate  # noqa: E402
 import threading  # noqa: E402
+
+# task-0248: Core daemon S1, the read-only event stream (SOP section 10.1, "S1 이벤트 리스너"). The
+# directory has a hyphen, so it is imported off sys.path like the ones above. A module that cannot load
+# leaves the bot without the stream, never without the bot.
+CORE_DAEMON_DIR = REPO_ROOT / "orchestrator" / "core-daemon"
+if str(CORE_DAEMON_DIR) not in sys.path:
+    sys.path.insert(0, str(CORE_DAEMON_DIR))
+try:
+    import event_stream  # noqa: E402
+except Exception as _event_stream_error:  # noqa: BLE001 - the stream is optional, the bot is not
+    print(f"[events] event stream unavailable ({type(_event_stream_error).__name__})")
+    event_stream = None
 
 TASK_ID_PATTERN = re.compile(r"^task-\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 TASK_META_LINE_PATTERN = re.compile(r"^- ([a-z_]+): `(.*)`$")
@@ -3731,11 +3745,47 @@ def _progress_line(task_id: str, stage: str, repairs: int, detail: str | None = 
     return None
 
 
+# task-0248: the one event buffer of this process. The listener on it starts in main() only, so a
+# self-check or a --self-check command opens no port.
+_EVENTS: Any = event_stream.EventBuffer() if event_stream is not None else None
+_EVENT_LISTENER: Any = None
+
+
+def _publish_event(kind: str, task_id: Any, build: Callable[[], dict[str, Any]]) -> None:
+    """task-0248: publish one job event built by `build` (an allow-list payload of event_stream).
+
+    Never raises and never waits on a client: a lost event is logged with its exception type only,
+    and the Discord lines, the result reply and the run are unchanged.
+    """
+
+    try:
+        if _EVENTS is None:
+            return
+        _EVENTS.publish(kind, task_id, build())
+    except Exception as exc:  # noqa: BLE001 - a lost event never reaches the run
+        print(f"[events] {kind} not published ({type(exc).__name__})")
+
+
+def _start_event_listener(port: int | None = None) -> Any:
+    """task-0248: start the 127.0.0.1 listener on _EVENTS. None when it cannot start (the bot goes on)."""
+
+    try:
+        if event_stream is None or _EVENTS is None:
+            return None
+        return event_stream.start_listener(_EVENTS, port=event_stream.PORT if port is None else port)
+    except Exception as exc:  # noqa: BLE001 - a listener that cannot start never stops the bot
+        print(f"[events] listener not started ({type(exc).__name__})")
+        return None
+
+
 def _make_progress(task_id: str, send: Callable[[str], None]) -> Callable[..., None]:
     """The progress callback for one run: a line per stage entered, handed to `send`.
 
     A send that fails is logged with its exception type only, and the run goes on; the
     final result reply still says how the run ended.
+
+    task-0248: each line is also a job.progress event (B-5 fields only, never the detail), published
+    before the send so a slow send does not hold it back.
     """
 
     repairs = 0
@@ -3747,6 +3797,7 @@ def _make_progress(task_id: str, send: Callable[[str], None]) -> Callable[..., N
         line = _progress_line(task_id, stage, repairs, detail)
         if line is None:
             return
+        _publish_event("job.progress", task_id, lambda: event_stream.progress_payload(stage, repairs, detail))
         try:
             send(line)
         except Exception as exc:  # noqa: BLE001 - a lost progress line never stops the run
@@ -6340,6 +6391,124 @@ def _run_self_check_suite() -> dict[str, Any]:
         f"swallowed={swallowed}",
     )
 
+    # task-0248: the job events beside the progress lines (B-3, B-5, B-6), on a buffer of their own.
+    global _EVENTS
+    original_events = _EVENTS
+    event_checks: dict[str, Any] = {}
+    try:
+        _EVENTS = event_stream.EventBuffer()
+        event_lines: list[str] = []
+        event_progress = _make_progress("task-9248-x", event_lines.append)
+        event_progress("worker")
+        event_progress("repair")
+        event_progress("review", "FINDINGS: SECRET-EXCERPT")
+        event_progress("repaired", "a.py | tests: SECRET-SUMMARY")
+        event_progress("not_a_stage")
+        progress_events = [json.loads(text.split("data: ", 1)[1]) for _seq, text in _EVENTS.snapshot()]
+        event_checks["progress_lines"] = len(event_lines)
+        event_checks["progress_payloads"] = [event["payload"] for event in progress_events]
+        event_checks["progress_ok"] = (
+            len(event_lines) == 4
+            and [event["kind"] for event in progress_events] == ["job.progress"] * 4
+            and event_checks["progress_payloads"] == [
+                {"stage": "worker", "repairs": 0},
+                {"stage": "repair", "repairs": 1},
+                {"stage": "review", "repairs": 1, "review_pass": False},
+                {"stage": "repaired", "repairs": 1},
+            ]
+        )
+        started = {
+            "result_type": "work_started", "task_id": "task-9248-x", "request": "SECRET-REQUEST",
+            "command": "/go task-9248-x", "instruction": "SECRET-INSTRUCTION", "audit_error": "SECRET",
+            "work_kind": claude_worker.WORK_KINDS[0].name, "resume": False, "read_only": False,
+        }
+        _publish_event(
+            "job.accepted", started["task_id"],
+            lambda: event_stream.accepted_payload(started, tuple(kind.name for kind in claude_worker.WORK_KINDS)),
+        )
+        finished_job = {
+            "result_type": "work_result", "task_id": "task-9248-x", "ok": False, "stage": "reviewer",
+            "reason": "Traceback: SECRET", "detail": "SECRET-DETAIL", "reviewer_excerpt": "SECRET",
+        }
+        _publish_event("job.finished", "task-9248-x", lambda: event_stream.finished_payload(finished_job))
+        all_events = [json.loads(text.split("data: ", 1)[1]) for _seq, text in _EVENTS.snapshot()]
+        event_checks["accepted"] = all_events[4]["payload"]
+        event_checks["finished"] = all_events[5]["payload"]
+        event_checks["no_secret"] = "SECRET" not in json.dumps(all_events) and "a.py" not in json.dumps(all_events)
+
+        # An event side that is stuck or broken changes neither the line nor the run.
+        _EVENTS._lock.acquire()
+        try:
+            blocked_lines: list[str] = []
+            begin = time.monotonic()
+            _make_progress("task-9248-x", blocked_lines.append)("qa")
+            event_checks["blocked_seconds"] = round(time.monotonic() - begin, 3)
+        finally:
+            _EVENTS._lock.release()
+        event_checks["blocked_ok"] = len(blocked_lines) == 1 and event_checks["blocked_seconds"] < 1.0
+
+        class _BrokenEvents:
+            def publish(self, *_args: Any) -> bool:
+                raise RuntimeError("SECRET broken buffer")
+
+        _EVENTS = _BrokenEvents()
+        broken_lines: list[str] = []
+        _make_progress("task-9248-x", broken_lines.append)("integrate")
+        # The result reply: the job and its reply are the same after a failed job.finished.
+        reply_job = {"result_type": "work_result", "task_id": "task-9248-x", "ok": True, "stage": "done",
+                     "reason": "", "repairs": 0, "candidates": []}
+        reply_before = _format_reply(reply_job)
+        job_before = json.dumps(reply_job, sort_keys=True)
+        _publish_event("job.finished", "task-9248-x", lambda: event_stream.finished_payload(reply_job))
+        _publish_event("job.accepted", "task-9248-x", lambda: 1 / 0)
+        event_checks["reply_same"] = (
+            _format_reply(reply_job) == reply_before and json.dumps(reply_job, sort_keys=True) == job_before
+        )
+        event_checks["broken_ok"] = (
+            len(broken_lines) == 1 and broken_lines[0].startswith("📦") and event_checks["reply_same"]
+        )
+
+        # A port already in use: the listener does not start and nothing is raised.
+        held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            held.bind(("127.0.0.1", 0))
+            held.listen(1)
+            _EVENTS = event_stream.EventBuffer()
+            event_checks["busy_port_listener"] = _start_event_listener(port=held.getsockname()[1])
+        finally:
+            held.close()
+    except Exception as exc:  # noqa: BLE001 - recorded as a failed check
+        event_checks["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        _EVENTS = original_events
+    _record(
+        "event_progress_allowed_fields_only",
+        event_checks.get("progress_ok") is True,
+        f"lines={event_checks.get('progress_lines')} payloads={event_checks.get('progress_payloads')} error={event_checks.get('error')}",
+    )
+    _record(
+        "event_accepted_and_finished_allowed_fields_only",
+        event_checks.get("accepted") == {
+            "work_kind": claude_worker.WORK_KINDS[0].name, "mode": "", "resume": False, "read_only": False,
+        }
+        and event_checks.get("finished") == {
+            "result_type": "work_result", "stage": "reviewer", "reason": "unknown", "ok": False,
+        }
+        and event_checks.get("no_secret") is True,
+        f"accepted={event_checks.get('accepted')} finished={event_checks.get('finished')} no_secret={event_checks.get('no_secret')}",
+    )
+    _record(
+        "event_failure_never_changes_progress",
+        event_checks.get("blocked_ok") is True and event_checks.get("broken_ok") is True,
+        f"blocked={event_checks.get('blocked_seconds')} broken={event_checks.get('broken_ok')} "
+        f"reply_same={event_checks.get('reply_same')} error={event_checks.get('error')}",
+    )
+    _record(
+        "event_listener_busy_port_does_not_raise",
+        "busy_port_listener" in event_checks and event_checks["busy_port_listener"] is None,
+        f"listener={event_checks.get('busy_port_listener')} error={event_checks.get('error')}",
+    )
+
     original_owner_ids = os.environ.get(OWNER_IDS_ENV)
     replies: dict[str, str] = {}
     try:
@@ -6570,6 +6739,12 @@ async def _start_discord_bot() -> None:
         # task-0142: the Worker pipeline takes minutes, so it runs off the event
         # loop and reports to the same channel when it finishes or fails.
         if result.get("result_type") == "work_started":
+            # task-0248: B-6 fields only; the request, command and instruction never go in.
+            _publish_event(
+                "job.accepted",
+                result.get("task_id"),
+                lambda: event_stream.accepted_payload(result, tuple(kind.name for kind in claude_worker.WORK_KINDS)),
+            )
             loop = asyncio.get_running_loop()
             # task-0183: progress goes to the task's thread (the lead's, when /go was sent there).
             # task-0191: the final result goes to the channel (see _report_worker below).
@@ -6594,6 +6769,8 @@ async def _start_discord_bot() -> None:
                     str(result.get("instruction") or ""),
                     result.get("goal_brief"),
                 )
+                # task-0248: B-3 fields and values only, before the reply.
+                _publish_event("job.finished", result.get("task_id"), lambda: event_stream.finished_payload(job))
                 # task-0191: the final result goes to the channel; the task thread is the fallback.
                 await _send_safely(_result_channel(message), channel, _format_reply(job))
 
@@ -6677,6 +6854,10 @@ def main() -> None:
     # damage is not a reason to refuse. Keeping it separate also lets the policy
     # change later without moving the call.
     _report_audit_chain_at_startup()
+
+    # task-0248: the read-only event stream. A listener that cannot start only logs; the bot goes on.
+    global _EVENT_LISTENER
+    _EVENT_LISTENER = _start_event_listener()
 
     try:
         asyncio.run(_start_discord_bot())
