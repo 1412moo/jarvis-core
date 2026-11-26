@@ -2,11 +2,12 @@
 
 - id: `task-0248-core-daemon-s1-sse`
 - title: `Core 데몬 S1(core-daemon-s1-sse-v0.1): Discord 봇 안의 127.0.0.1:8792 표준 라이브러리 SSE 리스너로 Worker 진행 이벤트를 읽기 전용 송출`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-26 12:38 UTC`
-- updated_at: `2026-11-26 16:03 UTC`
+- updated_at: `2026-11-26 16:30 UTC`
 - summary: `패키지 core-daemon-s1-sse-v0.1. Discord 봇 프로세스 안에 127.0.0.1:8792에만 바인드하는 표준 라이브러리 SSE 리스너 하나를 두고, /work·/go Worker 작업의 job.accepted·job.progress·job.finished 이벤트를 크기 제한 메모리 버퍼로 읽기 전용 송출한다. 이벤트 실패는 로그만 남기고 Worker 실행을 바꾸지 않는다. Owner 범위 승인 뒤 구현했고 Reviewer와 QA를 거친다. 봇 재시작은 Owner가 따로 승인하고 직접 한다.`
+- completion_evidence: `condition (ga) only: candidate 7d82aca22a4b90189a063e0e078b454c38176c59 (retry 1, repair 1): Reviewer PASS; QA PASS in a fresh detached worktree (preflight, quotes, SOP validator, no-secrets, core-daemon smoke x3, self-check suite 116, Worker smoke 958/0, Console, intake, Radar, Studyroom, Research Council); Owner final approval. Condition (na), live check after an Owner-approved bot restart, not done`
 - source_command: `Owner 지시: task-0248 등록 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -275,3 +276,40 @@ Owner가 `/jarvis-self-review task-0248-core-daemon-s1-sse d7985dfed9d04d0b25683
 | A27 | Owner 결정 (원문, 보안 보완 승인) | "보완 커밋 후 task 기록을 다시 확인하고, 그다음 구현 범위를 승인하면 됩니다." | 보완 뒤 기록을 다시 확인해 보고했고, 범위 승인을 받았다 |
 | A28 | Owner 결정 (원문, 범위 승인) | "task-0248 구현 범위를 지금 승인할지(범위 승인), 나중에 할지(나중에) 알려 주세요." | A29 답의 질문 |
 | A29 | Owner 결정 (원문, 범위 승인) | "범위 승인" | 등록된 범위안(B-1~B-6 반영)의 승인으로 읽었다. 완료 조건 (가)까지이며 봇 재시작과 push는 포함하지 않는다 |
+| A30 | Owner 결정 (원문, 최종 승인) | "task-0248을 최종 승인할지(승인), 보류할지(보류) 알려 주세요." | A31 답의 질문. Reviewer 2차 PASS와 QA PASS 뒤에 물었다 |
+| A31 | Owner 결정 (원문, 최종 승인) | "승인" | 최종 승인. 완료 조건 (가)의 Complete와 main ff-only 반영까지이며, 봇 재시작·완료 조건 (나)와 push는 포함하지 않는다 |
+
+## Reviewer 2차 (candidate `7d82aca22a4b90189a063e0e078b454c38176c59`, repair 1)
+
+- 판정: PASS, findings 없음, 스스로 밝힌 이탈 없음.
+- `unverified`: 테스트 실행(Reviewer는 실행할 수 없다), 실행 중 봇의 리스너 동작과 완료 조건 (나), `FINISHED_REASONS`·`FINISHED_STAGES` 전체 대조(Reviewer는 `StageFailure` 값만 대조), worktree 상태. 테스트와 대조는 QA가 다시 했다.
+
+## QA 결과 (candidate `7d82aca22a4b90189a063e0e078b454c38176c59`)
+
+- 저장소 밖 새 detached worktree를 candidate에 두고 돌렸다. HEAD는 candidate였고, 실행 전 작업 트리는 깨끗했다(ignored 포함). baseline 대비 변경 파일은 7개로 owned 범위 안이었고, `jarvis.bat`은 트리에 없었다.
+- 모두 통과했다.
+  - `git diff --check`, 사전 점검 `--require-quotes` PASS, `check_summary_quotes` ALL_QUOTED, SOP validator PASS, `check_no_secrets.py` PASS
+  - core-daemon smoke 3회 연속 rc=0(9 passed)
+  - Discord `--self-check-suite` rc=0, 116개 ok
+  - Worker smoke total=958 failed=0
+  - Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, Research Council smoke rc=0
+- 읽기 전용 확인: `SAFETY_KERNEL_PATHS` 17개이고 `orchestrator/core-daemon/event_stream.py`와 `bot_minimal.py`를 안전 핵심으로 판정한다. `FINISHED_REASONS`·`FINISHED_STAGES`가 baseline 코드의 결과 코드·단계와 빠짐없이 같다. 상수는 `127.0.0.1`, `8792`, 1,000 / 100 / 4, 이벤트 3종이다. `event_stream.py`의 import는 표준 라이브러리뿐이고 파일 열기·하위 프로세스·환경 변수·외부 연결 호출이 없다.
+- 실행 뒤 QA worktree에는 gitignore 대상인 Research Council smoke 산출물(`apps/research-council/artifacts/`)만 남았고, worktree와 함께 지웠다.
+- 실제 `claude` 호출, 봇 실행·재시작, 8792 포트 사용, 외부 연결, push, main 반영은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(SOP·설계·history 문서는 candidate에 들어 있다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0248을 최종 승인할지(승인), 보류할지(보류) 알려 주세요.
+
+[Owner 답]
+승인
+```
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence로 completion_evidence를 남겼다(Preview 확인 뒤 Confirm). 첫 Preview는 값이 500자를 넘어 `completion_evidence_invalid_value`로 거부됐고, 줄인 값으로 다시 했다. 이어서 Console Complete Preview(DOING → DONE)를 확인하고 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않았고, worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다.
+
+이 DONE은 완료 조건 (가)까지다. 완료 조건 (나)(Owner가 따로 승인하고 직접 하는 봇 재시작 뒤 실사용 확인)는 하지 않았고, completion_evidence에도 그렇게 적었다. (나) 전에는 스트림이 동작한다고 기록하지 않는다. 재시작 전에는 `DOING`·`NEEDS_APPROVAL` Worker 작업이 없는지 확인한다(설계 11.1). 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. push와 봇 재시작은 하지 않는다.
