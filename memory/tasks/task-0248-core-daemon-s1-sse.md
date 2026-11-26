@@ -5,7 +5,7 @@
 - status: `TODO`
 - repo: `jarvis-core`
 - created_at: `2026-11-26 12:38 UTC`
-- updated_at: `2026-11-26 12:38 UTC`
+- updated_at: `2026-11-26 14:00 UTC`
 - summary: `패키지 core-daemon-s1-sse-v0.1. Discord 봇 프로세스 안에 127.0.0.1:8792에만 바인드하는 표준 라이브러리 SSE 리스너 하나를 두고, /work·/go Worker 작업의 job.accepted·job.progress·job.finished 이벤트를 크기 제한 메모리 버퍼로 읽기 전용 송출한다. 이벤트 실패는 로그만 남기고 Worker 실행을 바꾸지 않는다. 지금은 TODO 등록만 했고 구현은 별도의 범위 승인 뒤에 시작하며, 봇 재시작은 Owner가 따로 승인하고 직접 한다.`
 - source_command: `Owner 지시: task-0248 등록 승인 (Claude Code 세션)`
 
@@ -46,8 +46,53 @@ task-0248을 이 등록안대로 등록할지, 아니면 B-1~B-4 중 고칠 곳�
 | --- | --- | --- |
 | B-1 | 동시 연결 상한(4개)을 넘는 새 연결 | `503`과 `Retry-After`로 거절한다. 기존 연결은 끊지 않는다 |
 | B-2 | 이벤트 종류 | S1은 `job.accepted`·`job.progress`·`job.finished`만 보낸다. `task.changed`·`daemon.check`와 `GET /v1/events?after=`는 S1에서 만들지 않고, 다시 받기는 `Last-Event-ID`로만 한다 |
-| B-3 | `job.finished` 필드 | `task_id`, `ok`, `result_type`, `stage`, `reason`만 허용 목록으로 둔다. 프롬프트, 모델 답변 원문, 파일 내용, 비밀값과 그 밖의 필드는 넣지 않는다 |
+| B-3 | `job.finished` 필드 | `task_id`, `ok`, `result_type`, `stage`, `reason`만 허용 목록으로 둔다. 프롬프트, 모델 답변 원문, 파일 내용, 비밀값과 그 밖의 필드는 넣지 않는다. (2026-11-26 보완, 아래 "보안 보완" 절) `result_type`·`stage`·`reason`은 코드에 정의된 허용값만 보내고 그 밖의 값은 `unknown`으로 바꾼다. `ok`는 참/거짓만 보낸다 |
 | B-4 | 켜고 끄기 | 늘 켠다. 새 환경 변수를 두지 않는다. 포트를 열지 못하면 로그만 남기고 봇은 계속 돈다 |
+
+이 결정은 구현 범위를 승인하지 않는다. B-3 보완과 B-5·B-6은 아래 "Owner 결정 (보안 보완)" 절의 결정이다.
+
+## Owner 결정 (원문, 보안 보완 승인)
+
+Owner가 등록 기록 확인 결과와 보완안을 받고 보낸 메시지의 2·3절이다. 1절(작업 요약)은 이 기록에 옮기지 않았다. 2절의 정정은 이 세션에 앞선 enum 승인 조건이 없었다는 확인과 같다.
+
+```text
+[Manager 질문]
+task-0248 기록에 이 보완안을 넣을지(보완 승인), 고칠 곳을 알려 주실지 정해 주세요.
+
+[Owner 답]
+내 생각 / assessment
+보완안에 동의합니다. 특히 `job.progress`에서 `detail` 자체를 허용하지 않는 방향이 좋습니다. 민감한 정보가 섞일 가능성을 원천적으로 줄일 수 있습니다.
+다만 두 가지를 추가로 명확히 하면 좋겠습니다.
+
+1. `repairs`는 0 이상의 정수만 허용합니다.
+2. `job.accepted`도 payload 허용 필드를 명시해야 합니다. 이벤트 이름만 정하고 데이터 구조를 열어 두면 같은 문제가 생길 수 있습니다.
+
+그리고 한 가지 정정하겠습니다. 제가 앞서 enum 제한을 이미 승인된 조건처럼 설명한 것은 부정확했습니다. 이번에 새로 제안하는 보안 보완 조건으로 다루는 게 맞습니다.
+다음작업 어떻게하면 좋을지
+보완 승인 권장
+다음 조건으로 task 기록 보완을 승인합니다.
+
+* B-3: `result_type`, `stage`, `reason`은 코드에 정의된 허용값만 전송하고, 그 외 값은 `unknown` 처리
+* B-5: 제안한 `job.progress` 4개 필드와 stage enum 적용
+* `repairs`: 0 이상의 정수만 허용
+* `job.accepted`: payload 허용 필드도 명시하고 원문·예외 메시지는 금지
+* self-check: 허용 목록 밖 값의 변환, `detail` 미전송, 각 이벤트 payload 검증 추가
+
+승인 범위는 task 기록 보완과 별도 로컬 커밋까지만입니다. Start, 코드 구현, 봇 재시작, push는 승인하지 않습니다.
+보완 커밋 후 task 기록을 다시 확인하고, 그다음 구현 범위를 승인하면 됩니다.
+```
+
+## Owner 결정 (보안 보완, 위 원문에 따름)
+
+세 이벤트 모두 `payload`에는 아래 허용 필드만 담는다. 그 밖의 필드는 버린다. 어느 이벤트에도 프롬프트, Owner 요청 원문, 모델 답변 원문, Reviewer 지적 발췌, 파일 내용·목록, 테스트 요약, 예외 메시지, 비밀값을 넣지 않는다. 허용값 목록은 구현에서 상수로 둔다. 목록 밖 값은 `unknown`으로 바꾸고, 형식이 맞지 않는 참/거짓·정수 값은 그 필드를 보내지 않는다.
+
+| # | 이벤트 | 허용 필드 |
+| --- | --- | --- |
+| B-3 | `job.finished` | `task_id`, `ok`(참/거짓), `result_type`·`stage`·`reason`(코드에 정의된 허용값, 그 밖은 `unknown`) |
+| B-5 | `job.progress` | `task_id`, `stage`(`worker`, `resume`, `reviewer`, `repair`, `repaired`, `review`, `qa`, `integrate` 중 하나, 그 밖은 `unknown`), `repairs`(0 이상의 정수만), `review_pass`(`review` 단계에서만, 참/거짓). `detail`은 받지 않고 보내지 않는다 |
+| B-6 | `job.accepted` | `task_id`, `work_kind`(Worker 작업 종류 상수의 값, 그 밖은 `unknown`), `mode`(빈 값, `revise`, `recheck` 중 하나, 그 밖은 `unknown`), `retry`·`resume`·`accept`·`read_only`(참/거짓). `work_started` 결과의 `request`, `command`, `instruction`, 목표 정보(`goal_brief` 등), `audit_error`는 넣지 않는다 |
+
+근거(등록 확인, main `38d1abb`): Discord 진행 줄(`bot_minimal.py:3703-3731`)은 `review` 단계에 Reviewer 지적 발췌를, `repaired` 단계에 바뀐 파일 목록과 테스트 요약(`claude_worker.py:2205`)을 담는다. `work_started` 결과(`bot_minimal.py:3114-3124, 3139-3152, 3218-3231`)는 Owner 요청 원문(`request`), 명령 문자열(`command`), 수정 지시(`instruction`)를 담는다.
 
 이 결정은 구현 범위를 승인하지 않는다.
 
@@ -62,7 +107,7 @@ task-0248을 이 등록안대로 등록할지, 아니면 B-1~B-4 중 고칠 곳�
 2. `orchestrator/core-daemon/run_smoke_tests.py`(새로 둠): 아래 테스트 항목 중 리스너·버퍼 쪽.
 3. `adapters/discord/bot_minimal.py`:
    - 봇 시작 때 리스너를 시작한다. 실패하면 로그만 남기고 계속한다.
-   - `work_started` 뒤 `job.accepted`, `_make_progress` 안에서 `job.progress`(Discord 진행 줄과 같은 정보, 같은 `try` 격리), 결과 응답 때 `job.finished`(B-3 허용 목록)를 발행한다. 발행 실패는 진행 줄 전송·결과 응답·Worker 실행을 바꾸지 않는다.
+   - `work_started` 뒤 `job.accepted`(B-6 허용 필드만), `_make_progress` 안에서 `job.progress`(B-5 허용 필드만, `detail` 없음, 같은 `try` 격리), 결과 응답 때 `job.finished`(B-3 허용 필드와 허용값만)를 발행한다. 발행 실패는 진행 줄 전송·결과 응답·Worker 실행을 바꾸지 않는다.
    - `--self-check-suite`에 이벤트 발행 검사를 더한다.
 4. `docs/jarvis-multi-agent-sop-v0.1.md` §10.1 S1 행: 코드 칸을 실제 모듈로 바꾸고, "동시 연결 상한을 넘는 새 연결의 처리는 S1 task가 정한다"를 B-1 결정으로 바꾼다.
 5. `docs/jarvis-core-daemon-v0.1-design.md` 4.3: S1에서 정한 값(B-1~B-4, 버퍼 상한)을 기록한다.
@@ -82,7 +127,7 @@ task-0248을 이 등록안대로 등록할지, 아니면 B-1~B-4 중 고칠 곳�
 - (나) Owner가 따로 승인하고 직접 봇을 재시작한 뒤 실사용으로 스트림을 확인한다. 재시작 전에 `DOING`·`NEEDS_APPROVAL` Worker 작업이 없는지 확인한다. (나)가 끝나기 전에는 스트림이 동작한다고 기록하지 않는다.
 - 테스트:
   - smoke: SSE 응답 형식, `Last-Event-ID` 다시 받기, 전체 버퍼 초과 때 가장 오래된 것 버림과 `seq` 공백, 연결별 대기 초과 때 연결 끊기, 동시 연결 상한 초과 때 `503`, `GET`이 아닌 요청과 다른 경로 거부, 루프백 바인드
-  - self-check: 이벤트 쪽이 막혀도 `_make_progress`가 바로 돌아옴, 이벤트 쪽 예외가 진행 줄과 결과 응답을 바꾸지 않음, 포트가 이미 쓰이고 있어도 봇 시작이 계속됨, `job.finished`가 허용 목록 필드만 담음
+  - self-check: 이벤트 쪽이 막혀도 `_make_progress`가 바로 돌아옴, 이벤트 쪽 예외가 진행 줄과 결과 응답을 바꾸지 않음, 포트가 이미 쓰이고 있어도 봇 시작이 계속됨, 세 이벤트 각각의 payload가 허용 필드만 담음(B-3·B-5·B-6), 허용값 밖의 값이 `unknown`으로 바뀜, 음수·정수 아닌 `repairs`가 보내지지 않음, `detail`과 `request`·`command`·`instruction`이 이벤트에 실리지 않음
   - 기존 smoke 전체(Worker smoke 포함), SOP validator, Console `--self-test`·smoke, Discord `--self-check-suite`, `check_no_secrets`
 - 감사 스키마와 P2-4 불변식, `jarvis.bat`, `.env`는 바뀌지 않는다.
 
