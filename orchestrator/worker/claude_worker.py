@@ -170,6 +170,8 @@ PROTECTED_PATHS = frozenset({
 # if a later kind's allowed path would contain it. An entry ending in "/" covers everything under it.
 # The list changes only through the manual SOP; scripts/validate_multi_agent_sop.py checks it against
 # SOP section 10.1 and against its own required minimum.
+# task-0247: orchestrator/core-daemon/ is the Core daemon folder (S1 event listener and later stages); it is
+# in the kernel before any code lands there.
 SAFETY_KERNEL_PATHS = (
     ".claude/agents/",
     ".claude/skills/",
@@ -181,6 +183,7 @@ SAFETY_KERNEL_PATHS = (
     "docs/jarvis-multi-agent-sop-v0.1.md",
     "docs/master-plan.md",
     "docs/task-model.md",
+    "orchestrator/core-daemon/",
     "orchestrator/worker/",
     "scripts/check_no_secrets.py",
     "scripts/check_summary_quotes.py",

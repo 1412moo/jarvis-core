@@ -150,6 +150,7 @@ SAFETY_KERNEL_REQUIRED = (
     "docs/jarvis-multi-agent-sop-v0.1.md",
     "docs/master-plan.md",
     "docs/task-model.md",
+    "orchestrator/core-daemon/",
     "orchestrator/worker/",
     "scripts/check_no_secrets.py",
     "scripts/check_summary_quotes.py",

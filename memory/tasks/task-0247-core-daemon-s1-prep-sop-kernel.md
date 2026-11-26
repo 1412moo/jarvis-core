@@ -2,11 +2,11 @@
 
 - id: `task-0247-core-daemon-s1-prep-sop-kernel`
 - title: `S1 사전 준비: SOP §10.1 worktree 경로 표기, 데몬 폴더 보호 목록 추가, S1 리스너 제한적 예외와 진행 이벤트 실패 원칙 명문화`
-- status: `TODO`
+- status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-25 15:59 UTC`
-- updated_at: `2026-11-25 15:59 UTC`
-- summary: `core-daemon-s1-sse-v0.1 착수 전제조건을 정리한다. SOP §10.1의 worktree 위치 행을 코드 기준으로 고치고, orchestrator/core-daemon/을 안전 핵심 경로 세 곳(SAFETY_KERNEL_PATHS, SAFETY_KERNEL_REQUIRED, SOP §10.1)에 더하고, §9 본문은 유지한 채 §10.1에 S1 SSE 리스너 하나만의 제한적 예외(127.0.0.1:8792, 크기 제한 메모리 버퍼)와 진행 이벤트 실패 원칙을 적는다. 코드 동작은 바꾸지 않는다. 지금은 TODO 등록만 했고 수정은 별도의 범위 승인 뒤에 시작한다.`
+- updated_at: `2026-11-25 16:07 UTC`
+- summary: `core-daemon-s1-sse-v0.1 착수 전제조건을 정리한다. SOP §10.1의 worktree 위치 행을 코드 기준으로 고치고, orchestrator/core-daemon/을 안전 핵심 경로 세 곳(SAFETY_KERNEL_PATHS, SAFETY_KERNEL_REQUIRED, SOP §10.1)에 더하고, §9 본문은 유지한 채 §10.1에 S1 SSE 리스너 하나만의 제한적 예외(127.0.0.1:8792, 크기 제한 메모리 버퍼)와 진행 이벤트 실패 원칙을 적는다. 코드 동작은 바꾸지 않는다. Owner 범위 승인 뒤 수정했고 Reviewer와 QA를 거친다.`
 - source_command: `Owner 지시: task-0247 등록 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -25,7 +25,7 @@
 - `claude_worker.py:173-189`: `SAFETY_KERNEL_PATHS` 16개. `adapters/discord/bot_minimal.py`는 이미 들어 있고 `orchestrator/core-daemon/`은 없다.
 - `scripts/validate_multi_agent_sop.py:142-157, 1088-1120`: `SAFETY_KERNEL_REQUIRED` 16개. 최소 목록 포함, §10.1 행과 코드 목록 일치, 허용 경로 비중첩을 검사한다. 폴더가 실제로 있는지는 보지 않는다.
 - `docs/jarvis-multi-agent-sop-v0.1.md:290-293` (§9): background execution 등은 별도 승인 전까지 금지이며 §10의 승인된 예외는 제외된다.
-- `adapters/discord/bot_minimal.py:3734-3755`: 진행 줄 전송 실패는 예외 이름만 로그에 남기고 실행을 계속한다. SOP(:349)는 최종 결과 알림에 대해서만 같은 원칙을 적는다.
+- `adapters/discord/bot_minimal.py:3734-3755`: 진행 줄 전송 실패는 예외 이름만 로그에 남기고 실행을 계속한다. SOP는 진입 명령 행에 "보고 실패는 실행에 영향 없음"으로 짧게, 팀장 문단(:349)에 최종 결과 알림의 같은 원칙을 적는다. 등록 시점 조사("최종 결과 알림에 대해서만")는 진입 명령 행을 놓쳤다.
 - 포트: Console 기본 `8790`(`apps/jarvis-console/run_web_app.py:88`), `8791`은 Console README(:51)와 과거 QA가 대체 포트로 쓴다. 등록 시점 `netstat`에서 8790~8809 LISTEN 없음, 저장소에 `8792` 사용처 없음.
 
 ## Owner 결정 (원문, 등록 승인)
@@ -124,3 +124,104 @@ task 등록이 끝나면 별도로 보고받고, 그때 실제 문서·보호 �
 ## 다음 단계 (등록 시점)
 
 Owner가 범위를 승인하면 baseline을 정하고 저장소 밖 worktree에서 수정한다. 그 전에는 Start, 문서·코드 변경을 하지 않는다. master-plan의 다음 패키지 ID(`core-daemon-s1-sse-v0.1`)는 바꾸지 않는다.
+
+## Owner 결정 (원문, 범위 승인)
+
+```text
+[Manager 질문]
+task-0247 범위안을 지금 승인할지(범위 승인), 나중에 할지(나중에) 알려 주세요.
+
+[Owner 답]
+범위 승인
+```
+
+## 기준선
+
+- baseline: `c4ee574` (task-0247 TODO 등록, main)
+- worktree: 저장소 밖 `jarvis-core-worktrees/task-0247-core-daemon-s1-prep`
+- branch: `work/task-0247-core-daemon-s1-prep`
+
+## Start
+
+worktree에서 Console 모듈의 `preview_task_transition`(action `start`, TODO → DOING, 실행 없음)을 확인한 뒤 `confirm_task_transition`에 `START TASK`로 Confirm했다. 서버는 띄우지 않았다.
+
+## 구현
+
+- `docs/jarvis-multi-agent-sop-v0.1.md` (§10.1만, §9 본문은 그대로)
+  - 머리말 문단: task-0247 Owner 승인이 데몬 폴더와 S1 리스너 예외 행을 더했다는 문장.
+  - 안전 핵심 경로 행: `orchestrator/core-daemon/`을 더했다(17개).
+  - worktree 위치 행: PC별 절대경로를 지우고 코드 기준(상위 폴더의 `jarvis-core-worktrees`, `JARVIS_WORKTREE_ROOT`, `resolve()`, `worktree_inside_repo`)으로 적었다. 코드 위치 칸에 `_ensure_outside_repo`를 더했다.
+  - S1 이벤트 리스너 행(새로 둠): 제한적 예외, S1 task 승인 전 효력 없음, 형태, 금지, 버퍼(상한 값과 overflow 동작), 보장, 확장 조건, 봇 재시작.
+  - 진행 보고 문단(새로 둠): 진행 줄 전송 실패는 실행을 막지 않는다는 원칙(`bot_minimal._make_progress`). 새 원칙이 아니라 같은 표 진입 명령 행의 "보고 실패는 실행에 영향 없음"을 풀어 적은 것이다.
+- `orchestrator/worker/claude_worker.py`: `SAFETY_KERNEL_PATHS`에 `orchestrator/core-daemon/` 한 개와 주석 두 줄만 더했다. 다른 코드는 바꾸지 않았다.
+- `scripts/validate_multi_agent_sop.py`: `SAFETY_KERNEL_REQUIRED`에 같은 항목 한 개만 더했다.
+- `adapters/discord/README.md`: 3항의 옛 worktree 경로 표기를 코드 기준으로 고쳤다.
+- `docs/master-plan-history.md`: 끝에 `[2026-11-25 Owner 결정]` 항목 한 줄을 붙였다.
+- Manager 해석 1: 범위 승인 원문은 "범위 승인" 한 마디라 등록된 범위안을 그대로 승인한 것으로 읽었다. 그래서 등록안의 버퍼 상한 값(전체 1,000개, 연결별 100개, 동시 연결 4개)을 확정 값으로 적었다.
+- Manager 해석 2: 등록안에서 "선택"이었던 `adapters/discord/README.md` 수정도 승인된 범위안에 있어 포함했다.
+- 코드 동작, `bot_minimal.py`, `orchestrator/core-daemon/`(만들지 않음), `docs/master-plan.md`, 감사 스키마, Console, `scripts/discord_bot_service.ps1`, `jarvis.bat`, `.env`는 바꾸지 않았다.
+
+## Self-review
+
+Owner가 `/jarvis-self-review task-0247-core-daemon-s1-prep-sop-kernel c4ee5742002c214d2ce4f4f34b4741a9621c9426`를 실행했다. read-only self-reviewer가 minor 지적 2건을 냈다. Reviewer 판정이 아니다. 2건 모두 고쳤다.
+
+| # | 지적 | 처리 |
+| --- | --- | --- |
+| 1 | §10.1 S1 리스너 행과 A12의 "상한을 넘는 새 연결은 끊는다"는 등록안에 없던 동작이라 승인 범위보다 넓게 읽힌다 | 고침. §10.1 행과 A12에서 그 구절을 빼고 "동시 연결 상한을 넘는 새 연결의 처리는 S1 task가 정한다"로 바꿨다. 동시 연결 4개 상한 값은 등록안 그대로 남겼다 |
+| 2 | 진행 줄 실패 원칙이 §10.1 진입 명령 행에 이미 짧게 있는데, 기록과 새 문단이 이를 처음 적는 것처럼 읽힌다 | 고침. SOP 진행 보고 문단과 구현 절에 진입 명령 행의 "보고 실패는 실행에 영향 없음"을 풀어 쓴 것이라고 적고, 조사 근거의 서술도 바로잡았다 |
+
+## Implementer 검증 (작업 트리, candidate 전)
+
+- `claude_worker.SAFETY_KERNEL_PATHS`는 17개다. `in_safety_kernel`은 `orchestrator/core-daemon/server.py`와 대소문자·역슬래시가 다른 `Orchestrator\Core-Daemon`을 안전 핵심으로 보고, `orchestrator/core-daemonx.py`는 보지 않는다.
+- 이 worktree에서 읽은 `WORKTREE_ROOT`는 `<worktrees 폴더>/jarvis-core-worktrees`다. worktree 체크아웃은 저장소 폴더 자체가 worktrees 폴더 안에 있기 때문이다. 이는 §10.1 행의 "저장소 폴더와 같은 상위 폴더"와 맞는다. main 체크아웃 기준 값은 등록 시점 조사 근거와 같다.
+- SOP §10.1에 PC별 절대경로 `C:\work`가 남지 않았다.
+
+## 사전 점검 (staged, candidate 전, Self-review 반영 뒤 다시 실행)
+
+| 검사 | 결과 |
+| --- | --- |
+| `scripts/check_task_record.py --require-quotes` | PASS (staged 파일 6개) |
+| `git diff --cached --check` | 출력 없음 |
+| `scripts/check_no_secrets.py` | PASS |
+| `scripts/validate_multi_agent_sop.py` | PASS |
+| `orchestrator/worker/run_smoke_tests.py` | rc=0, total=958 failed=0 |
+| Console `--self-test`, Console smoke | rc=0, rc=0 |
+| Discord `--self-check-suite` | rc=0 |
+
+## Manager 요약
+
+각 행의 "출처" 칸이 인용한 원문 블록의 제목이다. 인용은 그 블록의 문장을 그대로 옮겼고, 해석은 오른쪽 칸에만 적는다.
+
+| # | 출처 | 원문 인용 | Manager 해석과 충족 |
+| --- | --- | --- | --- |
+| A1 | Owner 결정 (원문, 등록 승인) | "[Manager 질문]" | 블록 구분 라벨이다. 조건이 아니며, 범위 승인 블록의 같은 라벨에도 해당한다 |
+| A2 | Owner 결정 (원문, 등록 승인) | "결정 5건을 위 내용으로 확정하고 task-0247을 이 등록안대로 TODO로 등록할지, 고칠 곳을 알려 주실지 정해 주세요." | A20 답의 질문 |
+| A3 | Owner 결정 (원문, 등록 승인) | "[Owner 답]" | 블록 구분 라벨이다. 조건이 아니며, 범위 승인 블록의 같은 라벨에도 해당한다 |
+| A4 | Owner 결정 (원문, 등록 승인) | "내 생각 / assessment" | Owner 메시지의 절 제목이다. 조건이 아니다 |
+| A5 | Owner 결정 (원문, 등록 승인) | "등록 승인 권장" | A20의 등록 승인과 같은 뜻이다 |
+| A6 | Owner 결정 (원문, 등록 승인) | "제안한 5건 모두 확정해도 좋겠습니다." | 확정 5건 표로 기록했다. SOP §10.1 S1 리스너 행과 안전 핵심 경로 행에 반영했다 |
+| A7 | Owner 결정 (원문, 등록 승인) | "특히 §9 본문을 수정하지 않고 §10.1의 기존 예외 구조를 활용한 것은 적절합니다." | §9 본문은 바꾸지 않았고 예외는 §10.1 행에만 두었다 |
+| A8 | Owner 결정 (원문, 등록 승인) | "다만 등록 전에 한 가지를 보완했으면 합니다." | A9~A14의 버퍼 조건을 뜻한다 |
+| A9 | Owner 결정 (원문, 등록 승인) | "SSE 이벤트를 메모리 버퍼에만 보관한다고 했는데, 버퍼 크기와 초과 시 동작도 명시해야 합니다." | §10.1 S1 리스너 행의 버퍼 항목에 상한 값과 초과 시 동작을 적었다 |
+| A10 | Owner 결정 (원문, 등록 승인) | "다음 조건을 추가하는 것을 권합니다." | A11~A14를 모두 반영했다 |
+| A11 | Owner 결정 (원문, 등록 승인) | "메모리 버퍼는 크기 제한이 있는 bounded buffer로 운영" | 전체 1,000개, 연결별 100개, 동시 연결 4개 상한으로 적었다 |
+| A12 | Owner 결정 (원문, 등록 승인) | "버퍼가 가득 차면 오래된 이벤트 또는 새 이벤트를 버리는 정책을 명시" | 가장 오래된 이벤트를 버리는 정책으로 정했다. 연결별 대기가 넘친 연결은 끊는다(등록안 그대로). 동시 연결 상한을 넘는 새 연결의 처리는 등록안에 없어 S1 task에 남겼다 |
+| A13 | Owner 결정 (원문, 등록 승인) | "이벤트 유실은 로그로만 남기고 Worker 실행에는 영향을 주지 않음" | 보장 항목과 진행 보고 문단에 적었다 |
+| A14 | Owner 결정 (원문, 등록 승인) | "디스크 저장이나 무제한 메모리 누적은 금지" | 금지 항목과 버퍼 항목에 적었다 |
+| A15 | Owner 결정 (원문, 등록 승인) | "이것은 나중에 Worker 진행 이벤트가 급증하거나 SSE 클라이언트가 느리게 읽는 상황에서 중요합니다." | 조건의 이유다. 느린 연결은 연결별 상한으로 끊는다 |
+| A16 | Owner 결정 (원문, 등록 승인) | "그 외에는 등록안에 동의합니다." | 나머지 등록안을 그대로 썼다 |
+| A17 | Owner 결정 (원문, 등록 승인) | "`master-plan.md`의 다음 패키지 ID를 변경하지 않는 것도 괜찮습니다." | `docs/master-plan.md`는 바꾸지 않았다 |
+| A18 | Owner 결정 (원문, 등록 승인) | "사전 준비 task는 S1 패키지 자체가 아니라 S1 착수 전제조건이기 때문입니다." | A17의 이유다. S1 코드는 만들지 않았다 |
+| A19 | Owner 결정 (원문, 등록 승인) | "다음작업 어떻게하면 좋을지" | Owner 메시지의 절 제목이다. 조건이 아니다 |
+| A20 | Owner 결정 (원문, 등록 승인) | "5건의 Owner 결정을 확정하고, 버퍼 제한 조건만 보완한 뒤 task-0247을 TODO로 등록하는 것을 승인합니다." | 등록 승인. `c4ee574`로 TODO 등록했다 |
+| A21 | Owner 결정 (원문, 등록 승인) | "등록 승인 범위는 다음과 같습니다." | A22~A27이다 |
+| A22 | Owner 결정 (원문, 등록 승인) | "위 5건을 Owner 결정으로 기록" | "Owner 결정 (확정 5건)" 절에 기록했다 |
+| A23 | Owner 결정 (원문, 등록 승인) | "SSE 버퍼 크기 제한 및 overflow 정책 추가" | 등록안과 §10.1 행에 넣었다 |
+| A24 | Owner 결정 (원문, 등록 승인) | "제안된 owned/deny 범위 유지" | 변경 파일은 owned 6개뿐이다 |
+| A25 | Owner 결정 (원문, 등록 승인) | "master-plan은 수정하지 않음" | 등록과 이번 수정 모두 `docs/master-plan.md`를 바꾸지 않았다 |
+| A26 | Owner 결정 (원문, 등록 승인) | "task-0247 기록만 TODO로 등록하고 로컬 checkpoint commit" | 등록 commit `c4ee574`는 이 기록 한 파일만 담았다 |
+| A27 | Owner 결정 (원문, 등록 승인) | "push하지 않고 문서 수정이나 Start도 하지 않음" | 등록 때는 지켰다. 문서 수정과 Start는 범위 승인(A31) 뒤에 했다. push는 하지 않는다 |
+| A28 | Owner 결정 (원문, 등록 승인) | "task 등록이 끝나면 별도로 보고받고, 그때 실제 문서·보호 목록 변경 범위를 승인하면 됩니다." | 등록 결과를 보고한 뒤 범위 승인을 받았다 |
+| A29 | Owner 결정 (원문, 등록 승인) | "중요한 경계: 이번 승인은 사전 준비 task의 등록 승인이지, task-0247의 구현 범위 승인이나 S1 코드 구현 승인은 아닙니다." | S1 코드 구현은 하지 않았고, §10.1 S1 리스너 행에도 S1 task 승인 전 효력이 없다고 적었다 |
+| A30 | Owner 결정 (원문, 범위 승인) | "task-0247 범위안을 지금 승인할지(범위 승인), 나중에 할지(나중에) 알려 주세요." | A31 답의 질문 |
+| A31 | Owner 결정 (원문, 범위 승인) | "범위 승인" | 등록된 범위안 전체 승인으로 읽었다(구현 절 Manager 해석 1·2). 코드 구현, 봇 재시작, push는 포함하지 않는다 |
