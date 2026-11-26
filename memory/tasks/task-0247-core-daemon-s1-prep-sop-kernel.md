@@ -2,11 +2,12 @@
 
 - id: `task-0247-core-daemon-s1-prep-sop-kernel`
 - title: `S1 사전 준비: SOP §10.1 worktree 경로 표기, 데몬 폴더 보호 목록 추가, S1 리스너 제한적 예외와 진행 이벤트 실패 원칙 명문화`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-25 15:59 UTC`
-- updated_at: `2026-11-25 16:07 UTC`
+- updated_at: `2026-11-26 12:12 UTC`
 - summary: `core-daemon-s1-sse-v0.1 착수 전제조건을 정리한다. SOP §10.1의 worktree 위치 행을 코드 기준으로 고치고, orchestrator/core-daemon/을 안전 핵심 경로 세 곳(SAFETY_KERNEL_PATHS, SAFETY_KERNEL_REQUIRED, SOP §10.1)에 더하고, §9 본문은 유지한 채 §10.1에 S1 SSE 리스너 하나만의 제한적 예외(127.0.0.1:8792, 크기 제한 메모리 버퍼)와 진행 이벤트 실패 원칙을 적는다. 코드 동작은 바꾸지 않는다. Owner 범위 승인 뒤 수정했고 Reviewer와 QA를 거친다.`
+- completion_evidence: `candidate edcce0a642e4c3f0cbfd1e8bdbac154f598fe582 (retry 0, repair 0): Reviewer PASS (no findings); QA PASS in a fresh detached worktree (diff check, preflight, summary quotes, SOP validator, no-secrets, Worker smoke total=958 failed=0, Console self-test and smoke, intake smoke, Discord self-check suite, Radar, Studyroom and Research Council smoke, safety kernel 17 entries); Owner final approval`
 - source_command: `Owner 지시: task-0247 등록 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -225,3 +226,36 @@ Owner가 `/jarvis-self-review task-0247-core-daemon-s1-prep-sop-kernel c4ee57420
 | A29 | Owner 결정 (원문, 등록 승인) | "중요한 경계: 이번 승인은 사전 준비 task의 등록 승인이지, task-0247의 구현 범위 승인이나 S1 코드 구현 승인은 아닙니다." | S1 코드 구현은 하지 않았고, §10.1 S1 리스너 행에도 S1 task 승인 전 효력이 없다고 적었다 |
 | A30 | Owner 결정 (원문, 범위 승인) | "task-0247 범위안을 지금 승인할지(범위 승인), 나중에 할지(나중에) 알려 주세요." | A31 답의 질문 |
 | A31 | Owner 결정 (원문, 범위 승인) | "범위 승인" | 등록된 범위안 전체 승인으로 읽었다(구현 절 Manager 해석 1·2). 코드 구현, 봇 재시작, push는 포함하지 않는다 |
+| A32 | Owner 결정 (원문, 최종 승인) | "task-0247을 최종 승인할지(승인), 보류할지(보류) 알려 주세요." | A33 답의 질문. Reviewer PASS와 QA PASS 뒤에 물었다 |
+| A33 | Owner 결정 (원문, 최종 승인) | "승인" | 최종 승인. Complete와 main ff-only 반영까지이며, push, 봇 재시작과 S1 코드 구현은 포함하지 않는다 |
+
+## Reviewer (candidate `edcce0a642e4c3f0cbfd1e8bdbac154f598fe582`)
+
+- 판정: PASS, findings 없음.
+- Reviewer가 스스로 밝힌 이탈 4건: 허용 형식 밖의 읽기 전용 git 명령을 썼다(`git grep`에서 `\|`로 패턴을 합침 2건, baseline 해시 대상 `git show` 1건, 경로 없는 `git diff` 1건). 모두 읽기만 했고 판정 근거에는 영향이 없다.
+
+## QA 결과 (candidate `edcce0a642e4c3f0cbfd1e8bdbac154f598fe582`)
+
+- 저장소 밖 새 detached worktree를 candidate에 두고 돌렸다. HEAD는 candidate였고, 실행 전 작업 트리는 깨끗했다. baseline 대비 변경 파일은 6개로 owned 범위 안이었고, `jarvis.bat`은 트리에 없었다.
+- 모두 통과했다.
+  - `git diff --check`, 사전 점검 `--require-quotes` PASS, `check_summary_quotes` ALL_QUOTED, SOP validator PASS, `check_no_secrets.py` PASS
+  - Worker smoke total=958 failed=0
+  - Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, Research Council smoke rc=0
+- `SAFETY_KERNEL_PATHS`는 17개이고 `orchestrator/core-daemon/` 아래 경로를 안전 핵심 경로로 판정했다.
+- 실행 뒤 QA worktree에는 gitignore 대상인 Research Council smoke 산출물(`apps/research-council/artifacts/`)만 남았고, worktree와 함께 지웠다.
+- 실제 `claude` 호출, 봇 실행·재시작, 외부 연결, push, main 반영은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(결과물 자체가 문서와 보호 목록이다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0247을 최종 승인할지(승인), 보류할지(보류) 알려 주세요.
+
+[Owner 답]
+승인
+```
+
+## Complete
+
+Owner 최종 승인에 따라 Record Completion Evidence로 completion_evidence를 남겼다(Preview 확인 뒤 Confirm). 이어서 Console Complete Preview(DOING → DONE)를 확인하고 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않았고, worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다. 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. push, 봇 재시작과 S1 코드 구현은 하지 않는다.
