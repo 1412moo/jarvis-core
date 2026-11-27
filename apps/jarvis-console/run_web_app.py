@@ -20,6 +20,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from http import HTTPStatus
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from subprocess import CalledProcessError, TimeoutExpired, run as run_process
@@ -587,6 +588,152 @@ STATIC_ROUTES = {
     "/web/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/web/styles.css": ("styles.css", "text/css; charset=utf-8"),
 }
+
+
+# task-0250 (S2a): read-only relay of the S1 event stream for the Progress tab.
+# The bot's S1 listener accepts only its own Origin, so the browser cannot reach it from
+# this page. The Console server connects to it on loopback without an Origin header and
+# passes the allowed events through byte for byte. It never parses or stores event data.
+EVENT_RELAY_ENDPOINT = "/api/events/stream"
+EVENT_RELAY_UPSTREAM_HOST = "127.0.0.1"
+EVENT_RELAY_UPSTREAM_PORT = 8792
+EVENT_RELAY_UPSTREAM_PATH = "/v1/events/stream"
+# C-1: at most two relays at once, half of S1's four.
+EVENT_RELAY_CONNECTION_LIMIT = 2
+EVENT_RELAY_RETRY_AFTER_SECONDS = 5
+# C-2: the longest line accepted, newline excluded. A longer line closes the relay; it is
+# never cut, so nothing reaches the browser changed.
+EVENT_RELAY_MAX_LINE_BYTES = 4096
+# A block is the lines up to a blank line. S1 sends three lines per event.
+EVENT_RELAY_MAX_BLOCK_LINES = 16
+EVENT_RELAY_CONNECT_TIMEOUT_SECONDS = 2.0
+# Twice the S1 keep-alive interval (15 s).
+EVENT_RELAY_READ_TIMEOUT_SECONDS = 30.0
+EVENT_RELAY_KINDS = ("job.accepted", "job.progress", "job.finished")
+EVENT_RELAY_KEEPALIVE_LINE = b": keep-alive\n"
+EVENT_RELAY_LAST_EVENT_ID_PATTERN = re.compile(r"^[0-9]{1,18}$")
+# Events the relay itself writes. They carry no id, so the browser's Last-Event-ID stays
+# the last S1 event.
+EVENT_RELAY_STATUS_EVENT = "relay.status"
+EVENT_RELAY_RECONNECT_MS = 5000
+EVENT_RELAY_OFFLINE_REASONS = (
+    "unavailable",
+    "ended",
+    "timeout",
+    "line_too_long",
+    "block_too_long",
+)
+
+
+def relay_status_block(state: str, reason: str = "") -> bytes:
+    """One relay status event. Only fixed values go into it."""
+
+    if state not in ("online", "offline") or (reason and reason not in EVENT_RELAY_OFFLINE_REASONS):
+        state, reason = "offline", "unavailable"
+    data = json.dumps({"state": state, "reason": reason}, separators=(",", ":"))
+    retry = f"retry: {EVENT_RELAY_RECONNECT_MS}\n" if state == "offline" else ""
+    return f"{retry}event: {EVENT_RELAY_STATUS_EVENT}\ndata: {data}\n\n".encode("ascii")
+
+
+def relay_block_allowed(block: list[bytes]) -> bool:
+    """C-2: pass a block only if it is the keep-alive or one allowed S1 event."""
+
+    if block == [EVENT_RELAY_KEEPALIVE_LINE]:
+        return True
+    kinds = []
+    for line in block:
+        if line.startswith(b"event: "):
+            kinds.append(line[len(b"event: "):].rstrip(b"\n"))
+        elif not (line.startswith(b"id: ") or line.startswith(b"data: ")):
+            # Comment lines other than the keep-alive, and any other field, drop the block.
+            return False
+    return len(kinds) == 1 and kinds[0].decode("ascii", "replace") in EVENT_RELAY_KINDS
+
+
+class EventRelay:
+    """Counts relays (C-1) and copies allowed S1 blocks to one browser connection."""
+
+    def __init__(
+        self,
+        *,
+        upstream_port: int = EVENT_RELAY_UPSTREAM_PORT,
+        limit: int = EVENT_RELAY_CONNECTION_LIMIT,
+        connect_timeout: float = EVENT_RELAY_CONNECT_TIMEOUT_SECONDS,
+        read_timeout: float = EVENT_RELAY_READ_TIMEOUT_SECONDS,
+    ) -> None:
+        self.upstream_port = upstream_port
+        self.limit = limit
+        self.connect_timeout = connect_timeout
+        self.read_timeout = read_timeout
+        self._lock = threading.Lock()
+        self._active = 0
+
+    def acquire(self) -> bool:
+        with self._lock:
+            if self._active >= self.limit:
+                return False
+            self._active += 1
+            return True
+
+    def release(self) -> None:
+        with self._lock:
+            self._active = max(0, self._active - 1)
+
+    def active(self) -> int:
+        with self._lock:
+            return self._active
+
+    def open_upstream(self, last_event_id: str | None) -> tuple[Any, Any] | None:
+        """Connect to S1. Returns (connection, response) or None. No Origin header is sent."""
+
+        conn = HTTPConnection(EVENT_RELAY_UPSTREAM_HOST, self.upstream_port, timeout=self.connect_timeout)
+        headers = {"Accept": "text/event-stream"}
+        if last_event_id is not None and EVENT_RELAY_LAST_EVENT_ID_PATTERN.match(last_event_id):
+            headers["Last-Event-ID"] = last_event_id
+        try:
+            conn.request("GET", EVENT_RELAY_UPSTREAM_PATH, headers=headers)
+            if conn.sock is not None:
+                conn.sock.settimeout(self.read_timeout)
+            response = conn.getresponse()
+        except (OSError, HTTPException):
+            conn.close()
+            return None
+        content_type = response.getheader("Content-Type", "") or ""
+        if response.status != HTTPStatus.OK or not content_type.startswith("text/event-stream"):
+            conn.close()
+            return None
+        return conn, response
+
+    def pump(self, response: Any, write: Callable[[bytes], None]) -> str:
+        """Copy allowed blocks until the upstream ends and return the offline reason.
+
+        Lines are written exactly as read. A write failure (browser gone) propagates.
+        """
+
+        block: list[bytes] = []
+        while True:
+            try:
+                line = response.readline(EVENT_RELAY_MAX_LINE_BYTES + 2)
+            except TimeoutError:
+                return "timeout"
+            except (OSError, HTTPException, ValueError):
+                return "ended"
+            if len(line.rstrip(b"\n")) > EVENT_RELAY_MAX_LINE_BYTES:
+                return "line_too_long"
+            if not line.endswith(b"\n"):
+                # End of stream, possibly in the middle of a line that is then dropped.
+                return "ended"
+            if line == b"\n":
+                if block and relay_block_allowed(block):
+                    write(b"".join(block) + b"\n")
+                block = []
+                continue
+            block.append(line)
+            if len(block) > EVENT_RELAY_MAX_BLOCK_LINES:
+                return "block_too_long"
+
+
+EVENT_RELAY = EventRelay()
 
 
 def load_registry() -> dict[str, Any]:
@@ -4440,6 +4587,9 @@ class JarvisConsoleHandler(BaseHTTPRequestHandler):
 
         parsed = urlparse(self.path)
         path = parsed.path
+        if path == EVENT_RELAY_ENDPOINT:
+            self._relay_event_stream()
+            return
         if path.startswith("/api/"):
             status, payload = handle_get_api(path, parsed.query)
             self._send_json(status, payload)
@@ -4471,6 +4621,13 @@ class JarvisConsoleHandler(BaseHTTPRequestHandler):
 
         parsed = urlparse(self.path)
         path = parsed.path
+        if path == EVENT_RELAY_ENDPOINT:
+            self._send_json(
+                HTTPStatus.METHOD_NOT_ALLOWED,
+                {"ok": False, "error": "method_not_allowed"},
+                extra_headers={"Allow": "GET"},
+            )
+            return
         if path in {
             CREATE_LOCAL_TASK_PREVIEW_ENDPOINT,
             CREATE_LOCAL_TASK_CONFIRM_ENDPOINT,
@@ -4681,14 +4838,58 @@ class JarvisConsoleHandler(BaseHTTPRequestHandler):
     def _client_is_local(self) -> bool:
         return self.client_address[0] == "127.0.0.1"
 
-    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+    def _send_json(
+        self,
+        status: int,
+        payload: dict[str, Any],
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> None:
         content = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(content)
+
+    def _relay_event_stream(self) -> None:
+        """task-0250: relay the S1 stream read-only (C-1 to C-3). Never raises."""
+
+        relay = EVENT_RELAY
+        if not relay.acquire():
+            self._send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"ok": False, "error": "event_relay_busy"},
+                extra_headers={"Retry-After": str(EVENT_RELAY_RETRY_AFTER_SECONDS)},
+            )
+            return
+        upstream = None
+        try:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
+            def write(data: bytes) -> None:
+                self.wfile.write(data)
+                self.wfile.flush()
+
+            upstream = relay.open_upstream(self.headers.get("Last-Event-ID"))
+            if upstream is None:
+                # C-3: say the stream is off and let EventSource reconnect on its own.
+                write(relay_status_block("offline", "unavailable"))
+                return
+            write(relay_status_block("online"))
+            reason = relay.pump(upstream[1], write)
+            write(relay_status_block("offline", reason))
+        except Exception:  # noqa: BLE001 - a browser that went away ends only its own relay
+            pass
+        finally:
+            if upstream is not None:
+                upstream[0].close()
+            relay.release()
 
 
 def run_server(port: int, open_browser: bool) -> None:

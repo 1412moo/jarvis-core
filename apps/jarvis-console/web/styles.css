@@ -1106,3 +1106,42 @@ a {
   .skill-browser,
   .detail-grid,
 }
+
+/* task-0250 (S2a): read-only Progress tab. */
+.progress-stream-status {
+  font-weight: 600;
+}
+
+.progress-stream-status[data-state="online"] {
+  color: var(--success);
+}
+
+.progress-stream-status[data-state="offline"] {
+  color: var(--planned);
+}
+
+.progress-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  background: var(--panel);
+}
+
+.progress-card h3 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.progress-card p {
+  margin: 2px 0;
+}
+
+.progress-card[data-result="ok"] {
+  border-left: 4px solid var(--success);
+}
+
+.progress-card[data-result="failed"] {
+  border-left: 4px solid var(--planned);
+}

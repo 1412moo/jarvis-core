@@ -63,6 +63,9 @@ function activateTab(tabId) {
   if (tabId === "history") {
     loadHistory();
   }
+  if (tabId === "progress" && !progressSource) {
+    startProgressStream();
+  }
 }
 
 function escapeHtml(value) {
@@ -2654,6 +2657,135 @@ if (manualCopyFallbackClose) {
     hideManualCopyFallback();
     statusText.textContent = "Manual copy fallback closed.";
   });
+}
+
+// task-0250 (S2a): read-only Progress tab fed by the Console relay of the S1 stream.
+// Every string goes in with textContent; nothing here sends a request other than the stream.
+const PROGRESS_STREAM_URL = "/api/events/stream";
+const PROGRESS_EVENT_KINDS = ["job.accepted", "job.progress", "job.finished"];
+const PROGRESS_MAX_TASKS = 20;
+const progressStreamStatus = document.getElementById("progressStreamStatus");
+const progressReconnectButton = document.getElementById("progressReconnectButton");
+const progressList = document.getElementById("progressList");
+const progressTasks = new Map();
+let progressSource = null;
+
+function setProgressStreamState(state, text) {
+  if (!progressStreamStatus) {
+    return;
+  }
+  progressStreamStatus.dataset.state = state;
+  progressStreamStatus.textContent = text;
+}
+
+function progressEventData(event) {
+  try {
+    const data = JSON.parse(event.data);
+    return data && typeof data === "object" ? data : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function progressLine(label, value) {
+  const line = document.createElement("p");
+  const name = document.createElement("strong");
+  name.textContent = `${label}: `;
+  line.appendChild(name);
+  line.appendChild(document.createTextNode(String(value)));
+  return line;
+}
+
+function renderProgress() {
+  if (!progressList) {
+    return;
+  }
+  progressList.replaceChildren();
+  if (progressTasks.size === 0) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "No events yet.";
+    progressList.appendChild(empty);
+    return;
+  }
+  const entries = Array.from(progressTasks.values()).sort((a, b) => b.seq - a.seq);
+  entries.forEach((entry) => {
+    const card = document.createElement("article");
+    card.className = "progress-card";
+    card.dataset.result = entry.finished ? (entry.finished.ok ? "ok" : "failed") : "running";
+    const title = document.createElement("h3");
+    title.textContent = entry.taskId;
+    card.appendChild(title);
+    if (entry.accepted) {
+      const flags = ["retry", "resume", "accept", "read_only"].filter((flag) => entry.accepted[flag] === true);
+      card.appendChild(progressLine("Accepted", `${entry.accepted.work_kind || "-"}${entry.accepted.mode ? ` (${entry.accepted.mode})` : ""}${flags.length ? ` [${flags.join(", ")}]` : ""}`));
+    }
+    if (entry.progress) {
+      const review = entry.progress.review_pass === true ? " PASS" : entry.progress.review_pass === false ? " not PASS" : "";
+      card.appendChild(progressLine("Stage", `${entry.progress.stage}${review} (repairs ${entry.progress.repairs})`));
+    }
+    if (entry.finished) {
+      card.appendChild(progressLine("Result", `${entry.finished.ok ? "ok" : "not ok"}, ${entry.finished.stage}${entry.finished.reason ? `, ${entry.finished.reason}` : ""}`));
+    }
+    card.appendChild(progressLine("Last event", `#${entry.seq} ${entry.at}`));
+    progressList.appendChild(card);
+  });
+}
+
+function handleProgressEvent(event) {
+  const data = progressEventData(event);
+  if (!data || typeof data.task_id !== "string" || typeof data.seq !== "number") {
+    return;
+  }
+  const payload = data.payload && typeof data.payload === "object" ? data.payload : {};
+  const entry = progressTasks.get(data.task_id) || { taskId: data.task_id, seq: 0, at: "" };
+  if (event.type === "job.accepted") {
+    entry.accepted = payload;
+    entry.progress = null;
+    entry.finished = null;
+  } else if (event.type === "job.progress") {
+    entry.progress = payload;
+  } else if (event.type === "job.finished") {
+    entry.finished = payload;
+  }
+  entry.seq = data.seq;
+  entry.at = String(data.at || "");
+  progressTasks.delete(data.task_id);
+  progressTasks.set(data.task_id, entry);
+  while (progressTasks.size > PROGRESS_MAX_TASKS) {
+    progressTasks.delete(progressTasks.keys().next().value);
+  }
+  renderProgress();
+}
+
+function handleRelayStatus(event) {
+  const data = progressEventData(event);
+  if (data && data.state === "online") {
+    setProgressStreamState("online", "Stream: on");
+  } else {
+    const reason = data && typeof data.reason === "string" && data.reason ? ` (${data.reason})` : "";
+    setProgressStreamState("offline", `Stream: off${reason}. Retrying automatically.`);
+  }
+}
+
+function startProgressStream() {
+  if (progressSource) {
+    progressSource.close();
+  }
+  setProgressStreamState("connecting", "Stream: connecting");
+  progressSource = new EventSource(PROGRESS_STREAM_URL);
+  PROGRESS_EVENT_KINDS.forEach((kind) => progressSource.addEventListener(kind, handleProgressEvent));
+  progressSource.addEventListener("relay.status", handleRelayStatus);
+  progressSource.addEventListener("error", () => {
+    if (progressSource && progressSource.readyState === EventSource.CLOSED) {
+      // A refused relay (for example the two-connection limit) does not retry by itself.
+      setProgressStreamState("offline", "Stream: off. Press Reconnect to try again.");
+    }
+  });
+}
+
+if (progressReconnectButton) {
+  progressReconnectButton.addEventListener("click", () => startProgressStream());
 }
 
 registryLoadPromise = loadRegistryStatus();

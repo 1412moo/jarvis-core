@@ -2,11 +2,11 @@
 
 - id: `task-0250-core-daemon-s2a-console-progress`
 - title: `Core 데몬 S2a: Console Progress 탭과 S1 SSE 읽기 전용 중계(core-daemon-s2a-console-progress-v0.1)`
-- status: `TODO`
+- status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-27 11:18 UTC`
-- updated_at: `2026-11-27 11:18 UTC`
-- summary: `패키지 core-daemon-s2a-console-progress-v0.1. 기존 Console(127.0.0.1:8790)에 Progress 탭을 더하고, Console 서버의 GET /api/events/stream이 S1 스트림을 루프백으로 1:1 중계해 task별 진행을 읽기 전용으로 보여 준다. LLM 호출, 승인, 실행 시작, 안전 핵심 파일 변경, 새 포트, 봇 재시작은 없다. 지금은 TODO 등록만 했고 구현은 별도의 범위 승인 뒤에 시작한다.`
+- updated_at: `2026-11-27 11:56 UTC`
+- summary: `패키지 core-daemon-s2a-console-progress-v0.1. 기존 Console(127.0.0.1:8790)에 Progress 탭을 더하고, Console 서버의 GET /api/events/stream이 S1 스트림을 루프백으로 1:1 중계해 task별 진행을 읽기 전용으로 보여 준다. LLM 호출, 승인, 실행 시작, 안전 핵심 파일 변경, 새 포트, 봇 재시작은 없다. Owner 범위 승인 뒤 구현했고 Reviewer와 QA를 거친다. Console 재실행과 실사용 확인은 Owner가 직접 한다.`
 - source_command: `Owner 지시: task-0250 등록 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -112,3 +112,134 @@ C-1~C-4를 추천대로 확정하고 task-0250을 TODO로 등록할까요, 아�
 ## 다음 단계 (등록 시점)
 
 Owner가 범위를 승인하면 baseline을 정하고 저장소 밖 worktree에서 구현한다. 그 전에는 Start, 코드·문서 변경을 하지 않는다.
+
+## Owner 결정 (원문, 범위 승인)
+
+```text
+[Manager 질문]
+이 범위대로 task-0250 구현을 시작할까요, 아니면 나중에 할까요?
+
+[Owner 답]
+지금 구현을 시작하는 것을 추천합니다.
+이유는 세 가지입니다.
+1. task-0250이 TODO로 정상 등록됐고 로컬 커밋까지 완료됐습니다.
+2. C-1~C-4의 설계 결정과 전송 원본 보존 테스트 기준이 정해졌습니다.
+3. 지금 단계는 설계를 더 논의하기보다 실제 구현으로 검증할 시점입니다.
+다만 다음 원칙으로 진행하는 게 좋겠습니다.
+* task-0250에 기록된 범위만 구현합니다.
+* C-1~C-4 결정을 임의로 변경하지 않습니다.
+* 특히 SSE 이벤트 원본 바이트 보존 테스트를 중요하게 확인합니다.
+* 구현 후 테스트 및 Reviewer 검증을 진행합니다.
+* 테스트 통과 후 checkpoint commit까지 진행합니다.
+* push는 하지 않습니다.
+* 완료 판정은 Console Preview 확인 후 직접 진행합니다.
+제 판단은 지금 시작입니다. 추가 설계 논의 때문에 미룰 필요는 없어 보입니다.
+```
+
+## 기준선
+
+- baseline: `b36d1d9` (task-0250 TODO 등록, main)
+- worktree: 저장소 밖 `jarvis-core-worktrees/task-0250-core-daemon-s2a-console-progress`
+- branch: `work/task-0250-core-daemon-s2a-console-progress`
+- 시작 전 확인: `NEEDS_APPROVAL`, `DOING` 상태 task 없음
+
+## Start
+
+worktree에서 Console 모듈의 `preview_task_transition`(action `start`, TODO → DOING, 실행 없음)을 확인한 뒤 `confirm_task_transition`에 `START TASK`로 Confirm했다. 서버는 띄우지 않았다.
+
+## 구현
+
+- `apps/jarvis-console/run_web_app.py`
+  - 상수: 중계 경로 `/api/events/stream`, 업스트림 `127.0.0.1:8792` `/v1/events/stream`, 동시 중계 2개(C-1), `Retry-After` 5초, 줄 상한 4,096바이트(C-2), 묶음 상한 16줄, 업스트림 연결 제한 2초·읽기 제한 30초, 허용 종류 3개, keep-alive 줄 `: keep-alive`.
+  - `relay_block_allowed(block)`: 묶음이 keep-alive 하나이거나, `id:`·`event:`·`data:` 줄만 있고 `event:`가 정확히 하나이며 그 값이 허용 종류일 때만 참이다.
+  - `EventRelay`: 동시 중계 수를 잠금으로 센다. `open_upstream`은 `Accept`와 정수 `Last-Event-ID`만 보내고 `Origin`은 보내지 않는다(`Host`는 `http.client`가 `127.0.0.1:<포트>`로 넣는다). 응답이 `200`이고 `text/event-stream`일 때만 쓴다. `pump`는 줄을 읽은 그대로 묶음으로 모아 허용된 묶음만 그대로 쓴다. JSON을 해석하지 않고 아무것도 저장하지 않는다.
+  - `JarvisConsoleHandler._relay_event_stream`: 기존 로컬 클라이언트 검사 뒤에 돈다. 상한을 넘으면 `503`과 `Retry-After`. 아니면 `200` `text/event-stream`을 보내고, 업스트림에 못 붙으면 꺼짐 상태 이벤트, 붙으면 켜짐 상태 이벤트 뒤 중계, 업스트림이 끝나면 이유를 담은 꺼짐 상태 이벤트를 보낸다. 브라우저가 떠나 쓰기가 실패하면 그 중계만 끝난다. 끝나면 업스트림을 닫고 중계 수를 돌려준다.
+  - `do_POST`: 중계 경로는 `405`와 `Allow: GET`. `_send_json`에 생략 가능한 `extra_headers` 인자를 더했다(기존 호출은 그대로).
+- `apps/jarvis-console/web/index.html`: 사이드바에 `Progress` 탭 버튼과 `tab-progress` 패널(연결 상태 줄, Reconnect 버튼, 목록)을 더했다. Chat / Command 탭은 그대로다.
+- `apps/jarvis-console/web/app.js`: Progress 탭을 처음 열 때 `EventSource("/api/events/stream")`를 연다. task별 최근 접수·단계·결과와 연결 상태를 `textContent`와 `createElement`로만 그린다. 최근 20개 task만 페이지 메모리에 둔다.
+- `apps/jarvis-console/web/styles.css`: Progress 탭 스타일만 더했다.
+- `apps/jarvis-console/run_smoke_tests.py`: `_test_event_relay` 하나를 `main()` 맨 앞에 더했다. 임시 포트의 가짜 S1 서버로 완료 조건의 테스트 항목을 확인한다.
+- `apps/jarvis-console/README.md`: `Progress (read-only, task-0250)` 절.
+- `docs/master-plan-history.md`: 2026-11-27 한 줄("완료 조건 (가)" 표시).
+
+### Manager 해석 (Owner 결정에 없는 세부)
+
+1. C-3의 "스트림 꺼짐" 표시는 Console이 직접 쓰는 `relay.status` 이벤트로 한다. S1 이벤트가 아니므로 C-2의 허용 종류와 별개이고, `id`가 없어 브라우저의 `Last-Event-ID`는 마지막 S1 이벤트로 남는다. 값은 고정 목록(`online`/`offline`, 이유 `unavailable`·`ended`·`timeout`·`line_too_long`·`block_too_long`)뿐이다. 꺼짐 이벤트에는 `retry: 5000`을 붙여 브라우저 기본 재연결 간격을 정한다.
+2. S1이 꺼져 있을 때도 중계는 `200`과 꺼짐 이벤트를 보낸다. `EventSource`는 `200`이 아닌 응답에는 다시 연결하지 않으므로, C-3의 "브라우저 기본 재연결"을 지키려는 것이다. 반대로 C-1 상한을 넘는 `503`에는 브라우저가 다시 연결하지 않고, 화면은 Reconnect 버튼을 안내한다. Console 서버는 어떤 경우에도 스스로 재시도하지 않는다.
+3. C-2 "그 밖의 `:` 주석 줄은 버린다": 주석만 있는 묶음은 버리고, 이벤트 묶음 안에 주석 줄이나 `id`·`event`·`data` 밖의 필드가 섞이면 묶음 전체를 버린다. 묶음 일부만 빼면 원본이 바뀌기 때문이다.
+4. 묶음 하나가 16줄을 넘으면 중계를 닫는다(`block_too_long`). 줄 상한만으로는 빈 줄 없는 긴 묶음이 메모리를 키울 수 있어서다. S1 묶음은 3줄이다.
+5. 업스트림이 줄 중간에 끝나면 그 조각은 버리고 `ended`로 닫는다.
+6. `GET`·`POST` 밖의 메서드(`PUT` 등)는 표준 라이브러리 기본 동작인 `501`로 거부된다. `POST`는 `405`다.
+7. 범위 승인의 "테스트 통과 후 checkpoint commit"은 테스트를 통과한 candidate commit으로 해석한다. main 반영과 DONE checkpoint는 Owner 최종 승인 뒤에만 하고, Complete와 실사용 확인("완료 판정은 Console Preview 확인 후 직접 진행")은 Owner가 직접 한다.
+8. C-2 세부 규칙 5의 "10진 정수"는 1~18자리로 한정한다(`EVENT_RELAY_LAST_EVENT_ID_PATTERN`). 19자리 이상은 64비트 정수 범위를 넘을 수 있어 넘기지 않는다. S1의 `seq`는 1부터 하나씩 늘어나므로 실제로 닿지 않는 상한이다(self-review 지적 1).
+9. 4,096바이트를 넘는 이벤트는 `id`가 전달되지 않으므로, 브라우저가 5초 뒤 같은 `Last-Event-ID`로 다시 붙으면 S1이 그 이벤트를 다시 보내고 중계가 다시 닫힌다. 그 이벤트가 S1 버퍼(1,000개)에서 밀려날 때까지 되풀이되고, 그동안 뒤의 이벤트도 보이지 않는다. S1의 `data` 줄은 허용 목록 필드만 담아(`orchestrator/core-daemon/event_stream.py`의 `accepted_payload`·`progress_payload`·`finished_payload`) 수백 바이트라 실제로는 생기기 어렵다. 동작을 바꾸면 C-2 변경이라 바꾸지 않았다(self-review 지적 4).
+
+## Self-review
+
+Owner가 `/jarvis-self-review task-0250-core-daemon-s2a-console-progress b36d1d98939e533814c0dd0bd8072672285a7959`를 실행했다. read-only self-reviewer가 minor 4건을 냈다. Reviewer 판정이 아니다. 4건 모두 고쳤다.
+
+| # | 지적 | 처리 |
+| --- | --- | --- |
+| 1 | minor. `Last-Event-ID`를 18자리까지만 넘겨 C-2 세부 규칙 5보다 좁은데 기록에 없다 | 고침. Manager 해석 8에 상한과 이유를 적고 A28이 가리킨다. README에 "1 to 18 digits"를 적었다. 코드는 그대로다 |
+| 2 | minor. 공용 `_send_json`의 인자가 늘었는데 요약은 파일 경로 기준으로만 범위를 충족했다고 적었다 | 고침. A16·A27에 `extra_headers` 인자 하나만 더했고 기존 호출의 응답은 같으며, 중계의 `503` `Retry-After`·`405` `Allow`를 보내려고 더했다고 적었다 |
+| 3 | minor. smoke가 임시 포트만 보고 실제 기본값 `127.0.0.1:8792`는 확인하지 않는다 | 고침. `_test_event_relay`에 `EVENT_RELAY_UPSTREAM_HOST`·`EVENT_RELAY_UPSTREAM_PORT`, `EventRelay()`와 `EVENT_RELAY`의 기본 포트를 확인하는 줄을 더했다 |
+| 4 | minor. 4,096바이트를 넘는 이벤트는 다시 붙어도 같은 이벤트에서 다시 닫히는데 README와 기록은 회복된다고 읽힌다 | 고침. Manager 해석 9와 README에 되풀이 동작과 실제로 생기기 어려운 근거를 적었다. 동작은 C-2 변경이라 바꾸지 않았다 |
+
+## Implementer 검증 (작업 트리, candidate 전)
+
+- `_test_event_relay` 단독 rc=0(8.2초). Self-review 반영 뒤 Console smoke 전체에서 다시 통과.
+- Console `--self-test` rc=0, Console smoke 전체 rc=0(38초).
+- Console 서버와 봇은 띄우지 않았고 실제 8792에는 붙지 않았다.
+
+## 사전 점검 (staged, candidate 전, Self-review 반영 뒤)
+
+| 검사 | 결과 |
+| --- | --- |
+| `scripts/check_task_record.py --require-quotes` | PASS (staged 파일 8개) |
+| `git diff --cached --check` | 출력 없음 |
+| `scripts/check_summary_quotes.py` | ALL_QUOTED |
+| `scripts/check_no_secrets.py` | PASS |
+| `scripts/validate_multi_agent_sop.py` | PASS |
+| Console `--self-test`, Console smoke | rc=0, rc=0 (34초) |
+| discord-intake smoke | rc=0 |
+| deny 경로 | 봇, `orchestrator/`, SOP, `docs/master-plan.md`, `jarvis.bat`, `.env` 변경 없음 |
+
+## Manager 요약
+
+| # | 출처 | 원문 인용 | Manager 해석과 충족 |
+| --- | --- | --- | --- |
+| A1 | Owner 결정 (원문, 등록 승인) | "[Manager 질문]" | 블록 구분 라벨이다. 조건이 아니며, 다른 원문 블록의 같은 라벨에도 해당한다 |
+| A2 | Owner 결정 (원문, 등록 승인) | "C-1~C-4를 추천대로 확정하고 task-0250을 TODO로 등록할까요, 아니면 초안을 먼저 고칠까요?" | A4~A19 답의 질문 |
+| A3 | Owner 결정 (원문, 등록 승인) | "[Owner 답]" | 블록 구분 라벨이다. 조건이 아니며, 다른 원문 블록의 같은 라벨에도 해당한다 |
+| A4 | Owner 결정 (원문, 등록 승인) | "전체 방향과 범위에 동의합니다." | 등록안의 방향과 범위 그대로 구현했다. 바뀐 파일은 등록 때의 owned 경로 안이다 |
+| A5 | Owner 결정 (원문, 등록 승인) | "task-0250 등록을 진행해도 좋겠습니다." | `b36d1d9`로 TODO 등록했다 |
+| A6 | Owner 결정 (원문, 등록 승인) | "C-1: 동시 연결 2개 제한 동의합니다." | `EVENT_RELAY_CONNECTION_LIMIT = 2`. 3번째는 `503`과 `Retry-After: 5`, 기존 둘은 유지(smoke 확인) |
+| A7 | Owner 결정 (원문, 등록 승인) | "C-2: 허용 이벤트 3종과 줄 길이 제한은 동의합니다." | `EVENT_RELAY_KINDS` 3종만 전달하고 다른 종류 묶음은 버린다(smoke 확인) |
+| A8 | Owner 결정 (원문, 등록 승인) | "단, 줄 길이의 구체적인 최대값을 정해야 합니다." | 4,096바이트(줄바꿈 제외)로 정해 등록 때 C-2 세부 규칙 1에 적었다. 정확히 4,096바이트는 그대로, 4,097바이트는 자르지 않고 중계를 닫는다(smoke 확인) |
+| A9 | Owner 결정 (원문, 등록 승인) | "또한 S1의 `: keep-alive` 주석 줄을 중계에서 버릴지 그대로 전달할지 명시해야 합니다." | C-2 세부 규칙 2에 "그대로 전달"로 적었다 |
+| A10 | Owner 결정 (원문, 등록 승인) | "저는 그대로 전달하는 쪽을 권장합니다." | keep-alive 묶음은 받은 바이트 그대로 전달하고, 다른 주석 줄은 버린다(smoke 확인, Manager 해석 3) |
+| A11 | Owner 결정 (원문, 등록 승인) | "C-3: 스트림이 꺼졌을 때 화면 표시와 EventSource 기본 재연결 동작을 사용하는 것에 동의합니다." | 꺼짐은 `relay.status` 이벤트로 화면에 표시하고, 재연결은 `EventSource` 기본 동작(`retry: 5000`)만 쓴다. Console 서버는 재시도하지 않는다(Manager 해석 1·2) |
+| A12 | Owner 결정 (원문, 등록 승인) | "C-4: 기존 Chat / Command 탭을 건드리지 않는 것에 동의합니다." | `index.html`의 `tab-chat` 섹션과 관련 `app.js` 코드는 바꾸지 않았다 |
+| A13 | Owner 결정 (원문, 등록 승인) | "한 가지 더, 중계 과정에서 원본 이벤트의 `id`, `event`, `data`가 변형되거나 누락되지 않는지 테스트해야 합니다." | `_test_event_relay`가 허용된 세 이벤트와 keep-alive의 바이트 열이 같은 순서로 그대로 도착하는지 전체 응답 본문을 바이트 단위로 비교한다 |
+| A14 | Owner 결정 (원문, 등록 승인) | "C-1~C-4 확정" | 등록 기록의 C-1~C-4 표에 확정했다 |
+| A15 | Owner 결정 (원문, 등록 승인) | "C-2의 최대 줄 길이와 keep-alive 전달 규칙 명시" | 등록 기록의 "C-2 세부 규칙" 1·2 |
+| A16 | Owner 결정 (원문, 등록 승인) | "기존 승인된 파일 범위 유지" | 등록 때의 owned 경로를 바꾸지 않았다. `run_web_app.py`에서 중계 밖의 코드는 공용 `_send_json`에 생략 가능한 `extra_headers` 인자를 더한 것 하나뿐이다. 중계의 `503` `Retry-After`와 `405` `Allow` 헤더를 보내려고 더했고, 인자를 넘기지 않는 기존 호출의 응답 바이트는 같다(Console smoke 전체 통과) |
+| A17 | Owner 결정 (원문, 등록 승인) | "task-0250 TODO 등록 및 로컬 기록 커밋" | `b36d1d9` (main, 로컬) |
+| A18 | Owner 결정 (원문, 등록 승인) | "push 금지" | push하지 않았다 |
+| A19 | Owner 결정 (원문, 등록 승인) | "실제 구현은 등록과 별도 승인 후 진행" | A21 범위 승인 뒤에 구현했다 |
+| A20 | Owner 결정 (원문, 범위 승인) | "이 범위대로 task-0250 구현을 시작할까요, 아니면 나중에 할까요?" | A21~A35 답의 질문 |
+| A21 | Owner 결정 (원문, 범위 승인) | "지금 구현을 시작하는 것을 추천합니다." | 범위 승인으로 보고 baseline `b36d1d9`에서 시작했다 |
+| A22 | Owner 결정 (원문, 범위 승인) | "이유는 세 가지입니다." | A23~A25의 머리말이다. 조건이 아니다 |
+| A23 | Owner 결정 (원문, 범위 승인) | "task-0250이 TODO로 정상 등록됐고 로컬 커밋까지 완료됐습니다." | 사실 확인이다. 조건이 아니다 |
+| A24 | Owner 결정 (원문, 범위 승인) | "C-1~C-4의 설계 결정과 전송 원본 보존 테스트 기준이 정해졌습니다." | 사실 확인이다. 그 기준을 그대로 구현했다 |
+| A25 | Owner 결정 (원문, 범위 승인) | "지금 단계는 설계를 더 논의하기보다 실제 구현으로 검증할 시점입니다." | 이유 설명이다. 조건이 아니다 |
+| A26 | Owner 결정 (원문, 범위 승인) | "다만 다음 원칙으로 진행하는 게 좋겠습니다." | A27~A33의 머리말이다 |
+| A27 | Owner 결정 (원문, 범위 승인) | "task-0250에 기록된 범위만 구현합니다." | 바뀐 파일 8개가 모두 owned 경로다. 중계 밖의 변경은 A16의 `_send_json` 인자 하나다. deny 경로(봇, `orchestrator/`, SOP, master-plan, `jarvis.bat`, `.env`)는 바뀌지 않았다 |
+| A28 | Owner 결정 (원문, 범위 승인) | "C-1~C-4 결정을 임의로 변경하지 않습니다." | C-1~C-4와 C-2 세부 규칙 값을 그대로 상수로 옮겼다. 결정에 없는 세부는 Manager 해석 1~9에 따로 적었다. C-2 세부 규칙 5를 좁힌 `Last-Event-ID` 18자리 상한은 해석 8이다 |
+| A29 | Owner 결정 (원문, 범위 승인) | "특히 SSE 이벤트 원본 바이트 보존 테스트를 중요하게 확인합니다." | A13과 같다. 전체 본문 바이트 일치를 검사한다 |
+| A30 | Owner 결정 (원문, 범위 승인) | "구현 후 테스트 및 Reviewer 검증을 진행합니다." | 사전 점검, self-review, Reviewer, QA 순서로 진행한다 |
+| A31 | Owner 결정 (원문, 범위 승인) | "테스트 통과 후 checkpoint commit까지 진행합니다." | Manager 해석 7: 테스트를 통과한 candidate commit까지 한다. main 반영과 DONE checkpoint는 Owner 최종 승인 뒤 |
+| A32 | Owner 결정 (원문, 범위 승인) | "push는 하지 않습니다." | push하지 않는다 |
+| A33 | Owner 결정 (원문, 범위 승인) | "완료 판정은 Console Preview 확인 후 직접 진행합니다." | Complete와 완료 조건 (나)는 Owner가 Console을 직접 띄워 확인한 뒤에 한다. Manager는 대신 판정하지 않는다 |
+| A34 | Owner 결정 (원문, 범위 승인) | "제 판단은 지금 시작입니다." | A21과 같다 |
+| A35 | Owner 결정 (원문, 범위 승인) | "추가 설계 논의 때문에 미룰 필요는 없어 보입니다." | 설계 논의 없이 구현했다 |

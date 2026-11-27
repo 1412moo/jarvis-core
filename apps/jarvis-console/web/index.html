@@ -30,6 +30,7 @@
       <button class="tab-button" type="button" data-tab="hermes">Hermes Manager</button>
       <button class="tab-button" type="button" data-tab="radar">Daily AI Radar</button>
       <button class="tab-button active" type="button" data-tab="tasks">Project Control</button>
+      <button class="tab-button" type="button" data-tab="progress">Progress</button>
       <button class="tab-button" type="button" data-tab="history">Checkpoints / History</button>
       <button class="tab-button" type="button" data-tab="settings">Settings</button>
     </aside>
@@ -127,6 +128,20 @@
           <p class="muted">Overview has not been loaded yet.</p>
         </div>
         <p class="safety-note">Task discovery and basic details are read-only. Create Local Task creates one local TODO from Voice Inbox; Start / Complete changes only status and updated_at; Record Completion Evidence appends one evidence value and updates only updated_at for an eligible DOING Task. Every Task preview remains write-free. Every write requires Preview and explicit Confirm. Evidence is not validated, status stays DOING, and no flow executes or automatically completes Task work. Jarvis Console does not create approvals or reports, run skills, commit, push, or make external calls.</p>
+      </section>
+
+      <section class="tab-panel hidden" id="tab-progress">
+        <div class="panel-heading">
+          <p class="eyebrow">Progress</p>
+          <h2>Worker progress (read-only)</h2>
+          <p>Shows the bot's S1 event stream through this Console. It only reads; it cannot start, approve, or change anything.</p>
+        </div>
+        <p class="progress-stream-status" id="progressStreamStatus" data-state="idle">Stream: not connected</p>
+        <button id="progressReconnectButton" class="secondary-action" type="button">Reconnect</button>
+        <div id="progressList" class="overview-panel">
+          <p class="muted" id="progressEmpty">No events yet.</p>
+        </div>
+        <p class="safety-note">Read-only: events are kept only in this page and disappear when it is closed.</p>
       </section>
 
       <section class="tab-panel hidden" id="tab-history">

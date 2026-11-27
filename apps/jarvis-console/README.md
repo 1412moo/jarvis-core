@@ -261,6 +261,26 @@ This flow does not validate evidence, overwrite or delete evidence, change
 status, invoke AI or external services, execute Task work, or automatically run
 Complete. Complete remains a separate Preview + Confirm action.
 
+## Progress (read-only, task-0250)
+
+The Progress tab shows Worker progress from the Discord bot's S1 event stream
+(`127.0.0.1:8792`). The browser cannot reach that stream directly because S1
+accepts only its own Origin, so the Console server relays it at
+`GET /api/events/stream`: it connects on loopback without an Origin header and
+copies the `job.accepted`, `job.progress` and `job.finished` blocks and the
+`: keep-alive` lines byte for byte. It drops any other block, never parses or
+stores event data, and passes `Last-Event-ID` only as a decimal integer of 1 to
+18 digits. A line over 4,096 bytes closes the relay instead of being cut. Because
+that event's id never reaches the browser, the next reconnect asks S1 for the same
+event again and the relay closes again until the event leaves the S1 buffer; S1
+event lines carry only allow-listed fields and stay a few hundred bytes, so this
+is not expected in practice. At most two relays run at
+once; a third gets `503` with `Retry-After`. When the bot is off or the stream
+ends, the relay sends a `relay.status` event with a fixed reason and the browser's
+`EventSource` reconnects on its own; a refused relay waits for Reconnect. Other
+methods than `GET` are refused. The tab only reads: it cannot start, approve, or
+change a Task, and it calls no AI.
+
 ## Available Skills
 
 Skill metadata is defined in `skills.json`. The console reads that file at

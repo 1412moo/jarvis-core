@@ -9405,7 +9405,265 @@ if (strip(marked) !== strip(plain)) throw new Error("git row changed other card 
     assert completed.returncode == 0, f"git state harness failed: {completed.stdout}\n{completed.stderr}"
 
 
+class _FakeS1Stream:
+    """task-0250: a stand-in for the bot's S1 listener on an ephemeral port."""
+
+    def __init__(
+        self,
+        script: bytes = b"",
+        *,
+        status: int = 200,
+        content_type: str = "text/event-stream; charset=utf-8",
+        hold: bool = False,
+    ) -> None:
+        self.script = script
+        self.status = status
+        self.content_type = content_type
+        self.release = threading.Event()
+        self.hold = hold
+        self.requests: list[dict[str, str]] = []
+        fake = self
+
+        class Handler(run_web_app.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                fake.requests.append({key.lower(): value for key, value in self.headers.items()})
+                self.send_response(fake.status)
+                self.send_header("Content-Type", fake.content_type)
+                self.end_headers()
+                self.wfile.write(fake.script)
+                self.wfile.flush()
+                if fake.hold:
+                    fake.release.wait(10)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+        self.server = run_web_app.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class _RelayConsole:
+    """A Console server whose relay points at a fake S1 port."""
+
+    def __init__(self, relay: Any) -> None:
+        self.saved = run_web_app.EVENT_RELAY
+        run_web_app.EVENT_RELAY = relay
+        self.server = run_web_app.ThreadingHTTPServer(("127.0.0.1", 0), run_web_app.JarvisConsoleHandler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def open(self, method: str = "GET", headers: dict[str, str] | None = None) -> tuple[HTTPConnection, Any]:
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request(method, run_web_app.EVENT_RELAY_ENDPOINT, headers=headers or {})
+        return conn, conn.getresponse()
+
+    def body(self, headers: dict[str, str] | None = None) -> tuple[Any, bytes]:
+        conn, response = self.open(headers=headers)
+        try:
+            return response, response.read()
+        finally:
+            conn.close()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        run_web_app.EVENT_RELAY = self.saved
+
+
+def _s1_event(seq: int, kind: str, payload: str) -> bytes:
+    data = (
+        f'{{"seq":{seq},"at":"2026-11-27T07:41:0{seq}Z","kind":"{kind}",'
+        f'"task_id":"task-0249-x","payload":{payload}}}'
+    )
+    return f"id: {seq}\nevent: {kind}\ndata: {data}\n\n".encode("ascii")
+
+
+def _test_event_relay() -> None:
+    """task-0250 (S2a): the Console relay of the S1 stream (C-1 to C-3)."""
+
+    online = run_web_app.relay_status_block("online")
+    keepalive = b": keep-alive\n\n"
+    accepted = _s1_event(1, "job.accepted", '{"work_kind":"studyroom_content","mode":"","retry":false,"resume":false,"read_only":true}')
+    progress = _s1_event(2, "job.progress", '{"stage":"worker","repairs":0}')
+    finished = _s1_event(3, "job.finished", '{"result_type":"work_result","stage":"done","reason":"","ok":true}')
+    dropped = (
+        b"id: 4\nevent: task.changed\ndata: {}\n\n"  # kind outside the three
+        + b": other comment\n\n"  # comment other than the keep-alive
+        + b"id: 5\n: inline\nevent: job.progress\ndata: {}\n\n"  # comment inside an event block
+        + b"id: 6\ndata: {}\n\n"  # no event line
+        + b"retry: 1\nevent: job.progress\ndata: {}\n\n"  # another field
+        + b"event: job.progress\nevent: job.finished\ndata: {}\n\n"  # two event lines
+    )
+
+    # The real relay points at the S1 listener on loopback port 8792.
+    assert run_web_app.EVENT_RELAY_UPSTREAM_HOST == "127.0.0.1"
+    assert run_web_app.EVENT_RELAY_UPSTREAM_PORT == 8792
+    assert run_web_app.EventRelay().upstream_port == 8792
+    assert run_web_app.EVENT_RELAY.upstream_port == 8792
+
+    # Byte preservation: allowed blocks and the keep-alive arrive unchanged and in order.
+    fake = _FakeS1Stream(keepalive + accepted + dropped + progress + keepalive + finished)
+    console = _RelayConsole(run_web_app.EventRelay(upstream_port=fake.port))
+    try:
+        response, body = console.body()
+        assert response.status == HTTPStatus.OK
+        assert response.getheader("Content-Type", "").startswith("text/event-stream")
+        assert body == (
+            online + keepalive + accepted + progress + keepalive + finished
+            + run_web_app.relay_status_block("offline", "ended")
+        ), body
+        request = fake.requests[0]
+        assert request["host"] == f"127.0.0.1:{fake.port}"
+        assert "origin" not in request
+        assert "last-event-id" not in request
+        assert run_web_app.EVENT_RELAY.active() == 0
+
+        # Last-Event-ID goes upstream only as a decimal integer.
+        console.body({"Last-Event-ID": "7"})
+        assert fake.requests[-1].get("last-event-id") == "7"
+        for bad in ("abc", "-1", "7 8", "1" * 19):
+            console.body({"Last-Event-ID": bad})
+            assert "last-event-id" not in fake.requests[-1], bad
+
+        # Methods other than GET are refused.
+        conn, post = console.open("POST")
+        post.read()
+        conn.close()
+        assert post.status == HTTPStatus.METHOD_NOT_ALLOWED and post.getheader("Allow") == "GET"
+        conn, put = console.open("PUT")
+        put.read()
+        conn.close()
+        assert put.status == HTTPStatus.NOT_IMPLEMENTED
+    finally:
+        console.close()
+        fake.close()
+
+    # Line length: 4,096 bytes pass unchanged, one more closes the relay without cutting.
+    limit = run_web_app.EVENT_RELAY_MAX_LINE_BYTES
+    exact = b"id: 9\nevent: job.progress\ndata: " + b"x" * (limit - len(b"data: ")) + b"\n\n"
+    too_long = b"id: 10\nevent: job.progress\ndata: " + b"x" * (limit + 1 - len(b"data: ")) + b"\n\n"
+    fake = _FakeS1Stream(exact + too_long + finished)
+    console = _RelayConsole(run_web_app.EventRelay(upstream_port=fake.port))
+    try:
+        _, body = console.body()
+        assert body == online + exact + run_web_app.relay_status_block("offline", "line_too_long")
+    finally:
+        console.close()
+        fake.close()
+
+    # A block longer than the line cap is refused too.
+    fake = _FakeS1Stream(b"event: job.progress\n" + b"data: {}\n" * 20 + b"\n")
+    console = _RelayConsole(run_web_app.EventRelay(upstream_port=fake.port))
+    try:
+        _, body = console.body()
+        assert body == online + run_web_app.relay_status_block("offline", "block_too_long")
+    finally:
+        console.close()
+        fake.close()
+
+    # C-3: S1 off, refusing, or silent gives a stream-off event, not an error.
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    closed_port = closed.getsockname()[1]
+    closed.close()
+    console = _RelayConsole(run_web_app.EventRelay(upstream_port=closed_port, connect_timeout=1.0))
+    try:
+        response, body = console.body()
+        assert response.status == HTTPStatus.OK
+        assert body == run_web_app.relay_status_block("offline", "unavailable")
+        assert b"retry: 5000\n" in body
+    finally:
+        console.close()
+    for fake in (
+        _FakeS1Stream(b'{"ok":false}', status=503, content_type="application/json"),
+        _FakeS1Stream(b"<html>", content_type="text/html"),
+    ):
+        console = _RelayConsole(run_web_app.EventRelay(upstream_port=fake.port))
+        try:
+            _, body = console.body()
+            assert body == run_web_app.relay_status_block("offline", "unavailable")
+        finally:
+            console.close()
+            fake.close()
+    fake = _FakeS1Stream(hold=True)
+    console = _RelayConsole(run_web_app.EventRelay(upstream_port=fake.port, read_timeout=0.3))
+    try:
+        _, body = console.body()
+        assert body == online + run_web_app.relay_status_block("offline", "timeout")
+    finally:
+        console.close()
+        fake.close()
+
+    # C-1: a third relay gets 503 and Retry-After; the first two stay open.
+    fake = _FakeS1Stream(keepalive, hold=True)
+    relay = run_web_app.EventRelay(upstream_port=fake.port)
+    console = _RelayConsole(relay)
+    held = []
+    try:
+        for _ in range(2):
+            conn, response = console.open()
+            assert response.read(len(online + keepalive)) == online + keepalive
+            held.append((conn, response))
+        assert relay.active() == 2
+        conn, third = console.open()
+        third.read()
+        conn.close()
+        assert third.status == HTTPStatus.SERVICE_UNAVAILABLE
+        assert third.getheader("Retry-After") == str(run_web_app.EVENT_RELAY_RETRY_AFTER_SECONDS)
+        assert relay.active() == 2
+        fake.release.set()
+        for conn, response in held:
+            assert response.read() == run_web_app.relay_status_block("offline", "ended")
+            conn.close()
+        assert relay.active() == 0
+    finally:
+        for conn, _ in held:
+            conn.close()
+        console.close()
+        fake.close()
+
+    # A client that is not loopback is refused before any relay is taken.
+    relay = run_web_app.EventRelay(upstream_port=closed_port)
+    saved = run_web_app.EVENT_RELAY
+    run_web_app.EVENT_RELAY = relay
+    try:
+        handler = run_web_app.JarvisConsoleHandler.__new__(run_web_app.JarvisConsoleHandler)
+        handler.client_address = ("10.0.0.5", 50000)
+        handler.path = run_web_app.EVENT_RELAY_ENDPOINT
+        sent: list[tuple[int, dict[str, Any]]] = []
+        handler._send_json = lambda status, payload, extra_headers=None: sent.append((status, payload))
+        handler.do_GET()
+        assert sent == [(HTTPStatus.FORBIDDEN, {"ok": False, "error": "local_clients_only"})]
+        assert relay.active() == 0
+    finally:
+        run_web_app.EVENT_RELAY = saved
+
+    # Status events carry only fixed values.
+    assert run_web_app.relay_status_block("offline", "<script>") == run_web_app.relay_status_block("offline", "unavailable")
+    assert run_web_app.relay_status_block("weird") == run_web_app.relay_status_block("offline", "unavailable")
+
+    # The Progress tab writes text only and sends no other request.
+    web_root = Path(run_web_app.__file__).resolve().parent / "web"
+    app_js = (web_root / "app.js").read_text(encoding="utf-8")
+    start = app_js.index("// task-0250 (S2a)")
+    end = app_js.index("registryLoadPromise = loadRegistryStatus();", start)
+    progress_js = app_js[start:end]
+    for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "fetch(", "XMLHttpRequest", "method:"):
+        assert banned not in progress_js, banned
+    assert 'new EventSource(PROGRESS_STREAM_URL)' in progress_js
+    assert 'PROGRESS_STREAM_URL = "/api/events/stream"' in progress_js
+    index_html = (web_root / "index.html").read_text(encoding="utf-8")
+    assert 'data-tab="progress"' in index_html and 'id="tab-progress"' in index_html
+
+
 def main() -> None:
+    _test_event_relay()
     _test_task_report_view()
     _test_task_failure_guidance()
     _test_task_record_git_state()
