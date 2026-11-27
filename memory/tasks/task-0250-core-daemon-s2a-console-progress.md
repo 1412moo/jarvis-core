@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-27 11:18 UTC`
-- updated_at: `2026-11-27 11:56 UTC`
+- updated_at: `2026-11-27 12:01 UTC`
 - summary: `패키지 core-daemon-s2a-console-progress-v0.1. 기존 Console(127.0.0.1:8790)에 Progress 탭을 더하고, Console 서버의 GET /api/events/stream이 S1 스트림을 루프백으로 1:1 중계해 task별 진행을 읽기 전용으로 보여 준다. LLM 호출, 승인, 실행 시작, 안전 핵심 파일 변경, 새 포트, 봇 재시작은 없다. Owner 범위 승인 뒤 구현했고 Reviewer와 QA를 거친다. Console 재실행과 실사용 확인은 Owner가 직접 한다.`
 - source_command: `Owner 지시: task-0250 등록 승인 (Claude Code 세션)`
 
@@ -187,11 +187,23 @@ Owner가 `/jarvis-self-review task-0250-core-daemon-s2a-console-progress b36d1d9
 
 ## Implementer 검증 (작업 트리, candidate 전)
 
-- `_test_event_relay` 단독 rc=0(8.2초). Self-review 반영 뒤 Console smoke 전체에서 다시 통과.
+- `_test_event_relay` 단독 rc=0(8.2초). Self-review 반영 뒤와 repair 1 뒤 Console smoke 전체에서 다시 통과.
 - Console `--self-test` rc=0, Console smoke 전체 rc=0(38초).
 - Console 서버와 봇은 띄우지 않았고 실제 8792에는 붙지 않았다.
 
-## 사전 점검 (staged, candidate 전, Self-review 반영 뒤)
+## Reviewer 1차 (candidate `59232a3a5628df823c0878353acc5b3fa7179db0`)
+
+- 결과: FINDINGS, minor 1건. retry는 쓰지 않았다(`retry_count=0`).
+
+| # | 지적 | 처리 |
+| --- | --- | --- |
+| 1 | `app.js`가 `(repairs ${entry.progress.repairs})`를 필드 확인 없이 그린다. S1의 `progress_payload`(`orchestrator/core-daemon/event_stream.py`)는 `repairs`가 0 이상의 정수가 아니면 payload에서 뺀다. 그때 화면에 `repairs undefined`가 나온다 | 고침(repair 1). `repairs`가 숫자일 때만 `(repairs N)`을 붙인다. `review_pass`를 다루는 방식과 같다. `_test_event_relay`에 그 확인과 옛 표현이 없는지 보는 줄을 더했다 |
+
+- Reviewer가 스스로 밝힌 이탈 3건: 허용 형식 밖의 `git rev-parse`(전역 옵션 `-C`, 리다이렉션, 명령 연결)와 정규식 `\|`로 패턴을 합친 `git grep` 2건. 모두 읽기만 했다.
+- Reviewer `unverified`: 테스트와 점검 스크립트 실행(Reviewer는 실행할 수 없다. QA가 다시 돌린다), 실제 S1·브라우저에서의 동작과 완료 조건 (나), push하지 않았다는 주장(원격 비교 형식이 없다).
+- repair 1로 candidate가 바뀌므로 이 Reviewer 결과는 무효다. 새 candidate에 Reviewer → QA를 다시 돌린다. `repair_count=1`, `repair_budget` 소진.
+
+## 사전 점검 (staged, candidate 전, Self-review 반영 뒤와 repair 1 뒤에 다시 실행)
 
 | 검사 | 결과 |
 | --- | --- |

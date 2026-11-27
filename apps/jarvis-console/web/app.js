@@ -2722,7 +2722,9 @@ function renderProgress() {
     }
     if (entry.progress) {
       const review = entry.progress.review_pass === true ? " PASS" : entry.progress.review_pass === false ? " not PASS" : "";
-      card.appendChild(progressLine("Stage", `${entry.progress.stage}${review} (repairs ${entry.progress.repairs})`));
+      // S1 leaves repairs out when it is not an int of 0 or more, so show it only when present.
+      const repairs = typeof entry.progress.repairs === "number" ? ` (repairs ${entry.progress.repairs})` : "";
+      card.appendChild(progressLine("Stage", `${entry.progress.stage}${review}${repairs}`));
     }
     if (entry.finished) {
       card.appendChild(progressLine("Result", `${entry.finished.ok ? "ok" : "not ok"}, ${entry.finished.stage}${entry.finished.reason ? `, ${entry.finished.reason}` : ""}`));

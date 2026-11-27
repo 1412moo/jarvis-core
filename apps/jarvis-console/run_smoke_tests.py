@@ -9658,6 +9658,9 @@ def _test_event_relay() -> None:
         assert banned not in progress_js, banned
     assert 'new EventSource(PROGRESS_STREAM_URL)' in progress_js
     assert 'PROGRESS_STREAM_URL = "/api/events/stream"' in progress_js
+    # S1 may leave repairs out (progress_payload), so it is shown only when it is a number.
+    assert 'typeof entry.progress.repairs === "number"' in progress_js
+    assert "(repairs ${entry.progress.repairs})`));" not in progress_js
     index_html = (web_root / "index.html").read_text(encoding="utf-8")
     assert 'data-tab="progress"' in index_html and 'id="tab-progress"' in index_html
 
