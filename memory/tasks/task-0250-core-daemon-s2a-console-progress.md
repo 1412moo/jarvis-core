@@ -2,11 +2,12 @@
 
 - id: `task-0250-core-daemon-s2a-console-progress`
 - title: `Core 데몬 S2a: Console Progress 탭과 S1 SSE 읽기 전용 중계(core-daemon-s2a-console-progress-v0.1)`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-27 11:18 UTC`
-- updated_at: `2026-11-27 12:35 UTC`
+- updated_at: `2026-11-27 14:37 UTC`
 - summary: `패키지 core-daemon-s2a-console-progress-v0.1. 기존 Console(127.0.0.1:8790)에 Progress 탭을 더하고, Console 서버의 GET /api/events/stream이 S1 스트림을 루프백으로 1:1 중계해 task별 진행을 읽기 전용으로 보여 준다. LLM 호출, 승인, 실행 시작, 안전 핵심 파일 변경, 새 포트, 봇 재시작은 없다. Owner 범위 승인 뒤 구현했고 Reviewer와 QA를 거친다. Console 재실행과 실사용 확인은 Owner가 직접 한다.`
+- completion_evidence: `condition (ga): candidate 3f74e495576a5c83ad6f30deffd69f00e0e81c0b (repair 1). Reviewer 2nd minor finding accepted by the Owner under SOP 8. QA PASS in a fresh detached worktree (preflight, quotes, SOP validator, no-secrets, Console self-test and smoke, relay test x3, intake and core-daemon smoke, byte match against the real S1 module). Owner final approval, main 7bd2c30. Condition (na): after a Console restart the Owner saw task-0251 /work events on the Progress tab (last event 6)`
 - source_command: `Owner 지시: task-0250 등록 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -262,6 +263,57 @@ candidate `3f74e49`를 최종 승인해 main에 반영할까요, 아니면 보�
 - status는 `DOING`으로 둔다. 범위 승인의 "완료 판정은 Console Preview 확인 후 직접 진행합니다."에 따라 Record Completion Evidence와 Complete(Preview + Confirm)는 Owner가 Console에서 직접 한다.
 - 완료 조건 (나)(Owner가 Console을 다시 띄운 뒤 실제 `/work` 하나의 진행이 Progress 탭에 보이는지 확인)는 아직 하지 않았다. 그 전에는 화면이 동작한다고 기록하지 않는다.
 
+## 완료 조건 (나): Console 재실행 뒤 실사용 확인 (2026-11-27)
+
+- Owner가 직접 Console을 다시 띄우고 Progress 탭에서 실제 `/work`(task-0251) 하나의 진행을 확인했다. 봇은 재시작하지 않았다. 아래는 Owner가 보고한 화면 내용이다(Manager는 화면을 직접 보지 않았다).
+
+| 항목 | 화면 표시 |
+| --- | --- |
+| 시작 | Accepted: `studyroom_content` |
+| 단계 | Stage: Worker (repairs 0) |
+| 결과 | Result: not ok, scope, no_changes |
+| 마지막 이벤트 | #6 |
+
+- 저장소 쪽 대조: task-0251 기록의 `execution_result`가 `success:false`, `error_reason:"scope:no_changes"`이고 `execution_request.target`이 `studyroom_content`다. 화면의 시작·결과 표시와 맞는다. 마지막 이벤트 #6은 S1 `seq`가 task-0248 (나)의 1~3 뒤로 이어진 값(4~6)과 맞는다.
+- task-0251 자체의 실패(`scope:no_changes`)는 Worker 작업 결과이며 task-0250의 판정 대상이 아니다. 화면은 실패 결과도 그대로 보여 줬다.
+- 이 확인으로 완료 조건 (나)를 충족했다. 이어서 Record Completion Evidence와 Complete를 Preview로 보이고, Confirm은 Owner 지시를 기다린다.
+
+## Owner 결정 (원문, 완료 조건 (나) 확인)
+
+```text
+Owner가 Console을 재시작한 후 Progress 탭에서 task-0251의 실제 이벤트를 확인했습니다.
+확인 내용:
+
+* Accepted: studyroom_content
+* Stage: Worker (repairs 0)
+* Result: not ok, scope, no_changes
+* Last event: #6
+
+task-0250의 condition (나) 실사용 확인이 완료됐습니다.
+이 확인 사실을 task 기록에 반영하고, Record Evidence와 Complete를 Preview로 보여주세요. 아직 Confirm하지 말고 변경 예정 내용을 먼저 보고해 주세요.
+```
+
+## DONE checkpoint (2026-11-27)
+
+- Owner 지시에 따라 Owner가 띄운 Console(`127.0.0.1:8790`)의 HTTP API로 Record Completion Evidence Preview를 다시 받았다. 제안 값(486자)과 `existing_evidence: null`을 확인한 뒤 `RECORD EVIDENCE`로 Confirm했다(`updated_at` 14:36 UTC, status `DOING` 유지).
+- 이어서 Complete Preview(DOING → DONE)를 다시 받아 `completion_evidence`에 방금 기록한 값이 들어 있는 것을 확인하고 `COMPLETE TASK`로 Confirm했다(`updated_at` 14:37 UTC, status `DONE`).
+- 이 기록 한 파일을 DONE checkpoint로 main에 로컬 커밋한다. push는 하지 않는다. `jarvis.bat`과 task-0251 파일은 건드리지 않았다.
+
+## Owner 결정 (원문, DONE checkpoint)
+
+```text
+Owner 최종 승인입니다.
+
+1. Record Evidence Preview를 Console에서 다시 실행하고 내용을 확인한 뒤 `RECORD EVIDENCE`로 Confirm하세요.
+2. Record Evidence 반영 후 Complete Preview를 다시 실행하세요. completion_evidence에 방금 기록한 값이 포함됐는지 확인한 뒤 `COMPLETE TASK`로 Confirm하세요.
+3. task-0250 기록 파일만 DONE checkpoint로 main에 로컬 커밋하세요.
+4. 커밋 전 task 상태와 사전 검사를 다시 확인하세요.
+
+push는 하지 마세요.
+jarvis.bat과 task-0251 파일은 건드리지 마세요.
+완료 후 커밋 ID와 최종 task 상태를 보고하세요.
+```
+
 ## 사전 점검 (staged, candidate 전, Self-review 반영 뒤와 repair 1 뒤에 다시 실행)
 
 | 검사 | 결과 |
@@ -325,3 +377,21 @@ candidate `3f74e49`를 최종 승인해 main에 반영할까요, 아니면 보�
 | A44 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "위 결정에 따라 QA만 진행하세요." | QA만 했다 |
 | A45 | Owner 결정 (원문, 최종 승인) | "candidate `3f74e49`를 최종 승인해 main에 반영할까요, 아니면 보류할까요?" | A46 답의 질문 |
 | A46 | Owner 결정 (원문, 최종 승인) | "최종 승인" | checkpoint commit 뒤 main에 ff-only로 반영한다. Complete와 완료 조건 (나)는 A33에 따라 Owner가 한다 |
+| A47 | Owner 결정 (원문, 완료 조건 (나) 확인) | "Owner가 Console을 재시작한 후 Progress 탭에서 task-0251의 실제 이벤트를 확인했습니다." | "완료 조건 (나)" 절에 Owner 확인으로 적었다 |
+| A48 | Owner 결정 (원문, 완료 조건 (나) 확인) | "확인 내용:" | A49~A52의 머리말이다. 조건이 아니다 |
+| A49 | Owner 결정 (원문, 완료 조건 (나) 확인) | "Accepted: studyroom_content" | 화면 표 "시작". task-0251 `execution_request.target`과 맞는다 |
+| A50 | Owner 결정 (원문, 완료 조건 (나) 확인) | "Stage: Worker (repairs 0)" | 화면 표 "단계". repairs는 S1이 보낸 값으로 표시됐다(repair 1 동작) |
+| A51 | Owner 결정 (원문, 완료 조건 (나) 확인) | "Result: not ok, scope, no_changes" | 화면 표 "결과". task-0251 `execution_result`와 맞는다 |
+| A52 | Owner 결정 (원문, 완료 조건 (나) 확인) | "Last event: #6" | 화면 표 "마지막 이벤트". S1 `seq` 4~6과 맞는다 |
+| A53 | Owner 결정 (원문, 완료 조건 (나) 확인) | "task-0250의 condition (나) 실사용 확인이 완료됐습니다." | 완료 조건 (나) 충족으로 기록했다 |
+| A54 | Owner 결정 (원문, 완료 조건 (나) 확인) | "이 확인 사실을 task 기록에 반영하고, Record Evidence와 Complete를 Preview로 보여주세요." | 이 기록에 반영했고 두 Preview를 실행해 보고한다 |
+| A55 | Owner 결정 (원문, 완료 조건 (나) 확인) | "아직 Confirm하지 말고 변경 예정 내용을 먼저 보고해 주세요." | Confirm하지 않았다. 커밋도 Confirm 뒤 DONE checkpoint로 미룬다 |
+| A56 | Owner 결정 (원문, DONE checkpoint) | "Owner 최종 승인입니다." | Confirm 두 개와 DONE checkpoint 커밋의 승인으로 읽었다 |
+| A57 | Owner 결정 (원문, DONE checkpoint) | "Record Evidence Preview를 Console에서 다시 실행하고 내용을 확인한 뒤 `RECORD EVIDENCE`로 Confirm하세요." | 실행 중인 Console API로 Preview를 다시 받아 확인하고 Confirm했다 |
+| A58 | Owner 결정 (원문, DONE checkpoint) | "Record Evidence 반영 후 Complete Preview를 다시 실행하세요." | 기록이 반영된 뒤 Complete Preview를 다시 받았다 |
+| A59 | Owner 결정 (원문, DONE checkpoint) | "completion_evidence에 방금 기록한 값이 포함됐는지 확인한 뒤 `COMPLETE TASK`로 Confirm하세요." | Preview의 `completion_evidence`가 기록 값과 같음을 확인하고 Confirm했다. status `DONE` |
+| A60 | Owner 결정 (원문, DONE checkpoint) | "task-0250 기록 파일만 DONE checkpoint로 main에 로컬 커밋하세요." | 이 파일 하나만 staged해 main에 커밋한다 |
+| A61 | Owner 결정 (원문, DONE checkpoint) | "커밋 전 task 상태와 사전 검사를 다시 확인하세요." | 커밋 전에 `NEEDS_APPROVAL`·`DOING` task 유무와 사전 검사를 다시 실행했다 |
+| A62 | Owner 결정 (원문, DONE checkpoint) | "push는 하지 마세요." | push하지 않는다 |
+| A63 | Owner 결정 (원문, DONE checkpoint) | "jarvis.bat과 task-0251 파일은 건드리지 마세요." | 두 파일 모두 미추적 상태 그대로 두었다 |
+| A64 | Owner 결정 (원문, DONE checkpoint) | "완료 후 커밋 ID와 최종 task 상태를 보고하세요." | 커밋 뒤 보고한다 |
