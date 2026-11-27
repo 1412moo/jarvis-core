@@ -5,7 +5,7 @@
 - status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-26 12:38 UTC`
-- updated_at: `2026-11-26 16:30 UTC`
+- updated_at: `2026-11-27 07:57 UTC`
 - summary: `패키지 core-daemon-s1-sse-v0.1. Discord 봇 프로세스 안에 127.0.0.1:8792에만 바인드하는 표준 라이브러리 SSE 리스너 하나를 두고, /work·/go Worker 작업의 job.accepted·job.progress·job.finished 이벤트를 크기 제한 메모리 버퍼로 읽기 전용 송출한다. 이벤트 실패는 로그만 남기고 Worker 실행을 바꾸지 않는다. Owner 범위 승인 뒤 구현했고 Reviewer와 QA를 거친다. 봇 재시작은 Owner가 따로 승인하고 직접 한다.`
 - completion_evidence: `condition (ga) only: candidate 7d82aca22a4b90189a063e0e078b454c38176c59 (retry 1, repair 1): Reviewer PASS; QA PASS in a fresh detached worktree (preflight, quotes, SOP validator, no-secrets, core-daemon smoke x3, self-check suite 116, Worker smoke 958/0, Console, intake, Radar, Studyroom, Research Council); Owner final approval. Condition (na), live check after an Owner-approved bot restart, not done`
 - source_command: `Owner 지시: task-0248 등록 승인 (Claude Code 세션)`
@@ -278,6 +278,8 @@ Owner가 `/jarvis-self-review task-0248-core-daemon-s1-sse d7985dfed9d04d0b25683
 | A29 | Owner 결정 (원문, 범위 승인) | "범위 승인" | 등록된 범위안(B-1~B-6 반영)의 승인으로 읽었다. 완료 조건 (가)까지이며 봇 재시작과 push는 포함하지 않는다 |
 | A30 | Owner 결정 (원문, 최종 승인) | "task-0248을 최종 승인할지(승인), 보류할지(보류) 알려 주세요." | A31 답의 질문. Reviewer 2차 PASS와 QA PASS 뒤에 물었다 |
 | A31 | Owner 결정 (원문, 최종 승인) | "승인" | 최종 승인. 완료 조건 (가)의 Complete와 main ff-only 반영까지이며, 봇 재시작·완료 조건 (나)와 push는 포함하지 않는다 |
+| A32 | Owner 결정 (원문, 완료 조건 (나) 기록) | "완료 조건 (나) 결과를 task-0248 기록에 적을지(기록해 줘), 나중에 할지(나중에) 알려 주세요." | A33 답의 질문. 실사용 확인 결과를 보고한 뒤 물었다 |
+| A33 | Owner 결정 (원문, 완료 조건 (나) 기록) | "기록해 줘" | 이 기록에 "완료 조건 (나)" 절을 더하고 main에 로컬 커밋한다. push는 포함하지 않는다 |
 
 ## Reviewer 2차 (candidate `7d82aca22a4b90189a063e0e078b454c38176c59`, repair 1)
 
@@ -313,3 +315,29 @@ task-0248을 최종 승인할지(승인), 보류할지(보류) 알려 주세요.
 Owner 최종 승인에 따라 Record Completion Evidence로 completion_evidence를 남겼다(Preview 확인 뒤 Confirm). 첫 Preview는 값이 500자를 넘어 `completion_evidence_invalid_value`로 거부됐고, 줄인 값으로 다시 했다. 이어서 Console Complete Preview(DOING → DONE)를 확인하고 `COMPLETE TASK`로 Confirm했다. 서버는 띄우지 않았고, worktree에서 Console 모듈의 같은 Preview·Confirm 함수를 불렀다.
 
 이 DONE은 완료 조건 (가)까지다. 완료 조건 (나)(Owner가 따로 승인하고 직접 하는 봇 재시작 뒤 실사용 확인)는 하지 않았고, completion_evidence에도 그렇게 적었다. (나) 전에는 스트림이 동작한다고 기록하지 않는다. 재시작 전에는 `DOING`·`NEEDS_APPROVAL` Worker 작업이 없는지 확인한다(설계 11.1). 이 기록 한 파일을 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. push와 봇 재시작은 하지 않는다.
+
+## 완료 조건 (나): 봇 재시작 뒤 실사용 확인 (2026-11-27)
+
+- 재시작: Owner가 직접 했다. 봇 프로세스(PID 33184, `adapters/discord/bot_minimal.py`)가 `127.0.0.1:8792`에서만 LISTENING이었다. 봇 출력 로그(`%LOCALAPPDATA%\jarvis-core\logs\discord-bot.out.log`, 저장소 밖)에 `[audit] chain ok`, `[events] listening on 127.0.0.1:8792/v1/events/stream`, `[discord] connected`가 차례로 찍혔고 에러 로그는 비어 있었다.
+- 연결 확인: Manager가 읽기 전용 SSE 클라이언트로 붙어 `200 text/event-stream`과 keep-alive를 받았다. 첫 40분 대기에는 작업이 없어 keep-alive만 약 160번 받았고 연결은 끊기지 않았다.
+- 실사용 확인: 두 번째 대기 중 Owner가 Discord에서 돌린 task-0249 읽기 전용 보고 작업(07:41 UTC)의 이벤트 3개를 받았다.
+
+| seq | 이벤트 | payload |
+| --- | --- | --- |
+| 1 | `job.accepted` | `{"work_kind":"studyroom_content","mode":"","retry":false,"resume":false,"read_only":true}` |
+| 2 | `job.progress` | `{"stage":"worker","repairs":0}` |
+| 3 | `job.finished` | `{"result_type":"work_result","stage":"done","reason":"","ok":true}` |
+
+- 세 이벤트 모두 허용 필드만 담았고(B-6·B-5·B-3), 요청 원문·명령·보고 본문·예외 메시지는 없었다. `seq`는 1부터 빈틈없이 이어졌다. `job.accepted`에 `accept`가 없는 것은 이 시작 결과에 그 값이 없어서이며 B-6 동작 그대로다. `work_kind`의 `studyroom_content`는 봇의 기존 작업 종류 기본값이고 이벤트 쪽 동작이 아니다.
+- 클라이언트는 받은 내용을 Manager scratchpad에만 남겼다. 저장소와 리스너 쪽에는 아무것도 쓰지 않았다.
+- completion_evidence는 한 번만 쓰는 값이라 "(나) not done" 문구가 그대로 남는다. (나)의 결과는 이 절이 기록이다.
+
+## Owner 결정 (원문, 완료 조건 (나) 기록)
+
+```text
+[Manager 질문]
+완료 조건 (나) 결과를 task-0248 기록에 적을지(기록해 줘), 나중에 할지(나중에) 알려 주세요.
+
+[Owner 답]
+기록해 줘
+```
