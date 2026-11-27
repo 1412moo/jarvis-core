@@ -5,7 +5,7 @@
 - status: `DOING`
 - repo: `jarvis-core`
 - created_at: `2026-11-27 11:18 UTC`
-- updated_at: `2026-11-27 12:01 UTC`
+- updated_at: `2026-11-27 12:35 UTC`
 - summary: `패키지 core-daemon-s2a-console-progress-v0.1. 기존 Console(127.0.0.1:8790)에 Progress 탭을 더하고, Console 서버의 GET /api/events/stream이 S1 스트림을 루프백으로 1:1 중계해 task별 진행을 읽기 전용으로 보여 준다. LLM 호출, 승인, 실행 시작, 안전 핵심 파일 변경, 새 포트, 봇 재시작은 없다. Owner 범위 승인 뒤 구현했고 Reviewer와 QA를 거친다. Console 재실행과 실사용 확인은 Owner가 직접 한다.`
 - source_command: `Owner 지시: task-0250 등록 승인 (Claude Code 세션)`
 
@@ -203,6 +203,65 @@ Owner가 `/jarvis-self-review task-0250-core-daemon-s2a-console-progress b36d1d9
 - Reviewer `unverified`: 테스트와 점검 스크립트 실행(Reviewer는 실행할 수 없다. QA가 다시 돌린다), 실제 S1·브라우저에서의 동작과 완료 조건 (나), push하지 않았다는 주장(원격 비교 형식이 없다).
 - repair 1로 candidate가 바뀌므로 이 Reviewer 결과는 무효다. 새 candidate에 Reviewer → QA를 다시 돌린다. `repair_count=1`, `repair_budget` 소진.
 
+## Reviewer 2차 (candidate `3f74e495576a5c83ad6f30deffd69f00e0e81c0b`, repair 1)
+
+- 판정: FINDINGS, minor 1건. `repair_budget`이 소진돼 Manager → Owner로 escalation했다.
+
+| # | 지적 | 처리 |
+| --- | --- | --- |
+| 1 | A11과 등록 C-3 행은 "재연결은 `EventSource` 기본 동작만 쓴다"고 적었지만, candidate에는 수동 Reconnect 버튼(`index.html`의 `progressReconnectButton`, `app.js`의 `startProgressStream()` 재호출)도 있다. 이 경로는 Manager 해석 2와 구현 절에만 적혀 있다. 브라우저 쪽 스트림이 닫혀도 Console의 중계 자리는 다음 서버 쓰기가 실패할 때(keep-alive 15초 간격, 읽기 제한 30초) 풀리므로, Reconnect를 빠르게 여러 번 누르면 C-1의 두 자리가 그 페이지의 옛 중계로 잠시 차서 `503`이 날 수 있다 | Owner가 SOP §8에 따라 수용했다(아래 원문). 소스와 candidate는 바꾸지 않았다 |
+
+- 수용에 따른 기록: Reconnect 버튼은 C-1 상한으로 거절된(`503`) 뒤 브라우저가 다시 붙지 않을 때를 위한 수동 경로이고, 자동 재시도가 아니다(Manager 해석 2). 닫힌 브라우저 연결의 중계 자리는 다음 keep-alive 쓰기가 실패할 때까지, 최대 15초쯤 남을 수 있다. 그동안 새 중계는 `503`을 받을 수 있고, 그 시간이 지나면 저절로 풀린다.
+- Reviewer가 스스로 밝힌 이탈 1건: `cd`와 `&&`로 이은 `git rev-parse`. 읽기만 했고 같은 명령을 단독으로 다시 돌렸다.
+- Reviewer `unverified`: 테스트와 점검 스크립트 실행, 실제 S1·브라우저에서의 동작과 완료 조건 (나), push하지 않았다는 주장, 기존 `_send_json` 호출의 실행 시 응답 바이트(diff로만 확인). QA가 테스트를 다시 돌렸다.
+
+## Owner 결정 (원문, Reviewer 2차 minor 수용)
+
+```text
+[Manager 질문]
+이 minor 지적을 수용하고 `3f74e49`로 QA를 진행할까요, 아니면 budget을 늘려 고칠까요?
+
+[Owner 답]
+Owner 결정: Reviewer 2차 minor FINDINGS 1건을 수용합니다.
+- candidate 3f74e49를 유지합니다.
+- repair budget은 증액하지 않습니다.
+- 추가 수정 및 Reviewer 3차는 진행하지 않습니다.
+- SOP §8의 minor 수용 규칙에 따라 QA를 진행합니다.
+- QA 통과 후에도 Owner 승인 전까지 main 반영과 push는 하지 않습니다.
+- DONE checkpoint 때 수용 원문과 Reviewer 지적 내용, 최대 15초간 중계 자리가 유지될 수 있다는 점을 task 기록에 남깁니다.
+위 결정에 따라 QA만 진행하세요.
+```
+
+## QA 결과 (candidate `3f74e495576a5c83ad6f30deffd69f00e0e81c0b`)
+
+- 저장소 밖 새 detached worktree를 candidate에 두고 돌렸다. HEAD는 candidate였고 실행 전 작업 트리는 깨끗했다(ignored 포함). baseline 대비 변경 파일은 8개로 owned 범위 안이었고, `jarvis.bat`은 트리에 없었다.
+- 모두 통과했다.
+  - 사전 점검 `--require-quotes` PASS, `check_summary_quotes` ALL_QUOTED, SOP validator PASS, `check_no_secrets.py` PASS
+  - Console `--self-test` 통과, `_test_event_relay` 3회 연속 통과, Console smoke 전체 통과
+  - discord-intake smoke rc=0, core-daemon smoke 통과(S1 코드는 바뀌지 않았다)
+  - `node --check apps/jarvis-console/web/app.js` 통과
+  - deny 경로(봇, `orchestrator/`, SOP, `docs/master-plan.md`, 감사 스키마, `jarvis.bat`, `.env`) 변경 없음
+- 실제 S1 코드로 한 추가 확인: S1 모듈(`orchestrator/core-daemon/event_stream.py`)의 리스너를 임시 포트에 띄워 이벤트 4개를 발행했다. S1에 직접 붙은 연결과 Console 중계로 받은 바이트(786바이트)가 같았다. `repairs`가 빠진 `job.progress`도 그대로 전달됐다. 중계에 `Last-Event-ID: 2`로 다시 붙자 3·4번 이벤트만 다시 받았다.
+- 실행 뒤 8790~8799에서 LISTEN은 원래 돌던 봇의 8792(PID 33184)뿐이었다. 임시 포트 리스너는 닫혔다. QA worktree는 지웠다.
+- 실제 8792 사용, Console·봇 실행과 재시작, 외부 연결, push, main 반영은 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(README와 history 줄은 candidate에 들어 있다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+candidate `3f74e49`를 최종 승인해 main에 반영할까요, 아니면 보류할까요?
+
+[Owner 답]
+최종 승인
+```
+
+## 최종 승인 뒤
+
+- 이 기록과 함께 checkpoint commit을 만들고, task 브랜치를 main에 ff-only로 반영한다. push는 하지 않는다.
+- status는 `DOING`으로 둔다. 범위 승인의 "완료 판정은 Console Preview 확인 후 직접 진행합니다."에 따라 Record Completion Evidence와 Complete(Preview + Confirm)는 Owner가 Console에서 직접 한다.
+- 완료 조건 (나)(Owner가 Console을 다시 띄운 뒤 실제 `/work` 하나의 진행이 Progress 탭에 보이는지 확인)는 아직 하지 않았다. 그 전에는 화면이 동작한다고 기록하지 않는다.
+
 ## 사전 점검 (staged, candidate 전, Self-review 반영 뒤와 repair 1 뒤에 다시 실행)
 
 | 검사 | 결과 |
@@ -255,3 +314,14 @@ Owner가 `/jarvis-self-review task-0250-core-daemon-s2a-console-progress b36d1d9
 | A33 | Owner 결정 (원문, 범위 승인) | "완료 판정은 Console Preview 확인 후 직접 진행합니다." | Complete와 완료 조건 (나)는 Owner가 Console을 직접 띄워 확인한 뒤에 한다. Manager는 대신 판정하지 않는다 |
 | A34 | Owner 결정 (원문, 범위 승인) | "제 판단은 지금 시작입니다." | A21과 같다 |
 | A35 | Owner 결정 (원문, 범위 승인) | "추가 설계 논의 때문에 미룰 필요는 없어 보입니다." | 설계 논의 없이 구현했다 |
+| A36 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "이 minor 지적을 수용하고 `3f74e49`로 QA를 진행할까요, 아니면 budget을 늘려 고칠까요?" | A37~A44 답의 질문 |
+| A37 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "Owner 결정: Reviewer 2차 minor FINDINGS 1건을 수용합니다." | SOP §8 수용. 지적 1건 모두 minor였고, 수용은 candidate `3f74e49`에만 효력이 있다 |
+| A38 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "candidate 3f74e49를 유지합니다." | candidate를 바꾸지 않고 그대로 QA했다 |
+| A39 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "repair budget은 증액하지 않습니다." | `repair_budget=1`, `repair_count=1` 그대로다 |
+| A40 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "추가 수정 및 Reviewer 3차는 진행하지 않습니다." | 소스 수정과 Reviewer 3차를 하지 않았다 |
+| A41 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "SOP §8의 minor 수용 규칙에 따라 QA를 진행합니다." | 새 detached worktree에서 QA 전체를 돌려 PASS였다. 수용이 QA를 대신하지 않았다 |
+| A42 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "QA 통과 후에도 Owner 승인 전까지 main 반영과 push는 하지 않습니다." | QA 뒤 Owner 최종 승인(A46)을 받기 전까지 main은 `b36d1d9`였다. push는 하지 않았다 |
+| A43 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "DONE checkpoint 때 수용 원문과 Reviewer 지적 내용, 최대 15초간 중계 자리가 유지될 수 있다는 점을 task 기록에 남깁니다." | 이 checkpoint commit의 "Reviewer 2차" 절(지적 내용, 수용에 따른 기록의 최대 15초)과 이 원문 블록. status는 Owner Complete 전이라 `DOING`이다 |
+| A44 | Owner 결정 (원문, Reviewer 2차 minor 수용) | "위 결정에 따라 QA만 진행하세요." | QA만 했다 |
+| A45 | Owner 결정 (원문, 최종 승인) | "candidate `3f74e49`를 최종 승인해 main에 반영할까요, 아니면 보류할까요?" | A46 답의 질문 |
+| A46 | Owner 결정 (원문, 최종 승인) | "최종 승인" | checkpoint commit 뒤 main에 ff-only로 반영한다. Complete와 완료 조건 (나)는 A33에 따라 Owner가 한다 |
