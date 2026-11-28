@@ -2,11 +2,12 @@
 
 - id: `task-0252-goal-budget-run-check-before-go`
 - title: `Goal budget check before a run starts in /go (goal budget stage 3)`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-28 05:27 UTC`
-- updated_at: `2026-11-28 05:49 UTC`
+- updated_at: `2026-11-28 12:18 UTC`
 - summary: `목표 예산 통제 3단계. 목표 task의 /go(일반, resume, revise, recheck, 읽기 전용)가 Worker 잠금, 상태 전이, worktree 생성 전에 예산 장부와 사용량 기록을 읽기만 해 검사하고, 2단계의 영속 차단 5종이 있거나 남은 예산이 실행 유형별 최소액(첫 리뷰 결과까지의 예약액 합)보다 적으면 아무것도 바꾸지 않고 거절하며, status의 다음 명령도 같은 판정을 따른다. 2단계 호출별 검사, reserve/settle 정책, 사용량 기록 형식, /work는 바꾸지 않는다.`
+- completion_evidence: `candidate f2b612604d2f942737d7daeb435a8e53be3a06ba (repair 0). Reviewer minor finding (smoke diff too large to read) accepted by the Owner under SOP 8 after a full-diff check showed no change in the RunGate unit tests. QA PASS in a fresh detached worktree (preflight with quotes, SOP validator, no-secrets, Console, intake, Discord self-check, Radar, Studyroom, Research Council, Worker smoke 990/0 on temp paths, ops data unchanged). Owner final approval. Live bot check not done.`
 - source_command: `Owner 지시: 목표 예산 3단계 task 등록안 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -164,6 +165,12 @@ D3-10은 status가 FAILED 읽기 전용 task에도 `/go <task-id> resume`을 보
 | A38 | Owner 결정 (원문, 3단계 정책) | "기존 untracked 상태를 유지합니다." | A16과 같다 |
 | A39 | Owner 결정 (원문, 3단계 정책) | "task-0244의 실제 봇 검증은 별도 Owner 승인 전까지 실행하지 않습니다." | 하지 않았다(A32) |
 | A40 | Owner 결정 (원문, 3단계 정책) | "task-0252 등록과 구현은 분리합니다." | 등록(`26fd18a`)과 구현(A1 뒤 worktree)을 나눴다 |
+| A41 | Owner 결정 (원문, Reviewer minor 수용) | "[Manager 질문]" | 블록 머리말이다. 조건이 아니다 |
+| A42 | Owner 결정 (원문, Reviewer minor 수용) | "이 minor 지적을 SOP §8로 수용하고 QA로 갈까요?" | A44 답의 질문 |
+| A43 | Owner 결정 (원문, Reviewer minor 수용) | "[Owner 답]" | 블록 머리말이다. 조건이 아니다 |
+| A44 | Owner 결정 (원문, Reviewer minor 수용) | "수용, QA 진행" | SOP §8 수용. 수용은 candidate `f2b6126`에만 효력이 있고, 소스를 바꾸지 않아 `repair_count=0`이다. 새 detached worktree에서 QA 전체를 돌려 PASS였다 |
+| A45 | Owner 결정 (원문, 최종 승인) | "task-0252를 최종 승인할까요, 아니면 보류할까요?" | A46 답의 질문 |
+| A46 | Owner 결정 (원문, 최종 승인) | "승인" | 등록 시점 절차 5대로 Record Completion Evidence → Complete(DOING → DONE) → DONE checkpoint 커밋 → main ff-only 반영으로 읽었다. push, 봇 재시작, history 한 줄, 실제 봇 확인, D3-10 후속 task는 포함하지 않는다(절차 6) |
 
 ## 범위안 (등록 시점, 구현 범위 승인으로 확정)
 
@@ -313,3 +320,53 @@ Owner가 worktree에서 `/jarvis-self-review task-0252-goal-budget-run-check-bef
 2. (major) A41~A45 행이 원문 블록 밖 Manager 기록을 "Owner 결정 (원문, …)" 출처로 인용했고, 구현 승인 블록 아래 문장이 승인 범위를 Owner 말처럼 적었다. 고침: A41~A45 행을 지우고 그 내용을 A1, A5, A19, A35의 해석 칸으로 옮기며 Manager 기록임을 밝혔다. 구현 승인 블록 아래 문장은 "Manager는 … 로 읽었다(Manager 해석. Owner 원문은 위 블록 한 줄뿐이다)"로 고쳤다.
 3. (minor) Implementer 검증 절이 preflight `--require-quotes`를 이미 통과했다고 하면서 뒤에서 아직 돌리지 않은 목록에 넣었다. 고침: 뒤 목록에서 뺐다(통과한 것은 staged 상태에서 돌린 결과다).
 4. (minor) 구현 절 Manager 해석 1이 "범위안 A"와 없는 "범위안 5절"을 근거로 들었다. 고침: 근거를 "테스트 항목의 정적 검사 줄"과 "예상 변경 파일의 `run_smoke_tests.py` 행(정적 검사 분리)"으로 고쳤다.
+
+## Reviewer 결과 (candidate `f2b612604d2f942737d7daeb435a8e53be3a06ba`)
+
+Owner가 "Reviewer 직접 호출해"라고 해 Manager가 `jarvis-reviewer-call` 형식으로 호출문을 만들어 읽기 전용 Reviewer를 불렀다. 이 절부터는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다.
+
+verdict FINDINGS(minor 1), self_deviations 없음.
+
+1. (minor) `run_smoke_tests.py`의 baseline..candidate diff가 30.5KB로 허용 명령의 출력에 다 담기지 않아, Reviewer는 task-0252로 표시된 영역(3462-3466, 3808-3957), 새 `goal_budget_run_check_unit`(3969-4037)과 `goal_budget_run_check_flow`(4040-4265), 그 호출(4752-4753)만 `git grep`으로 읽었다. 그 밖에 바뀐 곳이 없다는 것과 RunGate·`_gated_call` 단위 검사가 바뀌지 않았다는 것(D3-8, A28, 최종 통과 기준 5)을 확인하지 못했다. 최소 조치: Manager나 QA가 전체 diff로 그 영역 밖과 RunGate 단위 검사에 바뀐 곳이 없음을 확인하거나, diff를 읽을 수 있게 나눈다.
+   - Manager 확인(candidate 뒤, 소스 변경 없음): `git diff -U0 <baseline> <candidate> -- orchestrator/worker/run_smoke_tests.py`의 hunk는 baseline 줄 기준 3465(정적 검사 주석), 3818~3937(`/go` 통합 검사 기대값), 3955 뒤(새 함수 두 개 301줄), 4437 뒤(호출 두 줄)뿐이다. RunGate·`_gated_call` 단위 검사는 baseline 3470(`goal_budget_call_flow` 시작)~3764("goal call: without a gate a call runs as before")이며 그 안에 hunk가 없다. QA worktree에서 같은 명령으로 다시 확인했다.
+
+Reviewer unverified(smoke·self-check·validator·preflight·QA 묶음 실행 결과, 저장소 밖 행동, untracked 두 파일 내용, candidate worktree의 깨끗함)는 아래 QA에서 실행해 확인했다. 저장소 밖 행동(push 없음, 봇 실행·재시작 없음, 실제 AI 호출 없음)은 Manager가 하지 않았다고 기록한다.
+
+## Owner 결정 (원문, Reviewer minor 수용)
+
+```text
+[Manager 질문]
+이 minor 지적을 SOP §8로 수용하고 QA로 갈까요?
+
+[Owner 답]
+수용, QA 진행
+```
+
+질문 바로 앞의 보고는 위 Reviewer minor 지적 1건(코드 결함이 아닌 확인 공백)과 Manager의 전체 diff hunk 확인(RunGate 단위 검사 범위 baseline 3470~3764에 hunk 없음)을 알리고, 수용하면 소스와 기록을 바꾸지 않고 QA로 가며 확인 내용과 수용 원문은 candidate 뒤 기록으로 DONE checkpoint에 남기고 repair 예산은 쓰지 않는다고 했다. `repair_count=0` 그대로다.
+
+## QA 결과 (candidate `f2b612604d2f942737d7daeb435a8e53be3a06ba`)
+
+- 저장소 밖 새 detached worktree(`jarvis-core-worktrees/qa-task-0252`)를 candidate에 두고 돌렸다. HEAD = candidate, 실행 전 작업 트리 깨끗(ignored 포함), baseline 대비 변경 파일 5개(owned 행 안), `jarvis.bat` 트리에 없음. `run_smoke_tests.py`의 hunk가 위 Manager 확인과 같음(RunGate 단위 검사 범위에 없음).
+- `git diff --check` 통과, 사전 점검 `--require-quotes` PASS, SOP validator PASS, Console `--self-test` rc=0, Console smoke rc=0, discord-intake smoke rc=0, Discord `--self-check-suite` rc=0, Daily AI Radar smoke rc=0, Studyroom smoke rc=0, Research Council smoke rc=0, `check_no_secrets.py` PASS, Worker smoke `total=990 failed=0`.
+- Worker smoke는 `JARVIS_REPORT_DIR`, `JARVIS_USAGE_LOG`, `JARVIS_GOAL_BUDGET_DIR`, `JARVIS_GOAL_PLAN_DIR`를 임시 경로로 돌려 실행했다. 실제 reports 폴더 147개, 사용량 기록 27줄, 계획 파일 10개, 운영 예산 장부 폴더 없음이 QA 묶음 전후 같았고 임시 폴더는 지웠다.
+- 실행 뒤 QA worktree에 ignored `apps/research-council/artifacts/`(Research Council smoke 산출물)만 생겼고 worktree와 함께 지웠다.
+- 실제 `claude` 호출, 실제 봇 실행, push, main 반영, 봇 재시작은 하지 않았다. main의 untracked `jarvis.bat`과 task-0251 기록은 그대로다(내용은 열지 않았다).
+- QA 판정: PASS. Docs는 `not_required`(SOP §10.1 변경이 candidate에 들어 있다).
+- 확인하지 못한 것: 실제 봇에서 목표 task `/go`의 실행 전 거절 응답과 status 표시(봇 재시작 뒤 적용되고, 통과하는 실행은 실제 AI 비용이 든다). task-0244의 실제 봇 확인도 하지 않았다(별도 승인 사항).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0252를 최종 승인할까요, 아니면 보류할까요?
+
+[Owner 답]
+승인
+```
+
+질문 바로 앞의 보고는 QA PASS, Reviewer minor 수용(`repair_count=0`), 운영 데이터 변화 없음, 확인하지 못한 것(실제 봇 동작, task-0244 실제 봇 확인)과 승인 뒤 순서(Record Completion Evidence → Complete → DONE checkpoint 커밋 → main ff-only 반영, push·봇 재시작·history 한 줄은 제외)였다.
+
+## DONE checkpoint (2026-11-28)
+
+- worktree에서 Console 모듈의 Record Completion Evidence Preview(`preview_completion_evidence`)로 제안 값과 기존 값 없음을 확인한 뒤 `RECORD EVIDENCE`로 Confirm(`confirm_completion_evidence`)했다. 이어서 Complete Preview(`preview_task_transition`, DOING → DONE)의 `completion_evidence`가 방금 기록한 값인지 확인하고 `COMPLETE TASK`로 Confirm(`confirm_task_transition`)했다. 서버는 띄우지 않았다(Start와 같은 방식).
+- 이 기록 한 파일을 task 브랜치에 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. push, 봇 재시작, history 한 줄, 실제 봇 확인, D3-10 후속 task 등록은 하지 않았다. main의 untracked `jarvis.bat`과 task-0251 기록은 그대로다.
