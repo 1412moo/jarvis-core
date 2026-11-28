@@ -16,6 +16,9 @@ next read corrupt, which is fail-closed too.
 task-0244 (stage 2) adds one reserve before and one settle after each AI call of a goal task (RunGate,
 given to the Worker by the bot), and the checks that stop a call before it starts. The amounts are
 API cost estimates (the claude CLI's total_cost_usd), not a subscription charge.
+
+task-0252 (stage 3) adds run_check, read by /go before a goal task's run locks, moves or creates
+anything: the stage 2 blocks and the budget a run of that kind needs to reach its first review.
 """
 
 from __future__ import annotations
@@ -630,6 +633,53 @@ def spend_summary(ledger: Ledger) -> dict:
         "over_reserve_cents": ledger.over_reserve_cents,
         "left_cents": budget - ledger.spent_cents,
     }
+
+
+# task-0252 (stage 3, Owner decision D3-1 B): the calls one /go of each kind needs to reach its first
+# review result, in order. The amount it needs is their reserves added up; no new amount is set here.
+RUN_STAGES = {
+    "modify": ("worker", "reviewer"),
+    "revise": ("worker", "reviewer"),
+    "resume": ("reviewer",),
+    "recheck": ("reviewer",),
+    "report": ("worker",),
+}
+# task-0252 (Owner decision D3-6 A): the one new reason, for a budget below what the run needs.
+RUN_SHORT = "goal_budget_run_short"
+
+
+def run_need_cents(run_kind: str) -> int:
+    """task-0252: what a /go of this kind needs left before it starts. Raises KeyError for an unknown kind."""
+
+    return sum(RESERVE_CENTS[stage] for stage in RUN_STAGES[run_kind])
+
+
+def run_check(budget_dir: Path, goal_id: str, repo_root: Path, usage_log: Path, run_kind: str) -> dict:
+    """task-0252 (stage 3): whether a /go of this kind may start for this goal, before anything is
+    locked, moved or created. Reads the ledger without its lock (Owner decision D3-5 A) and the usage
+    log, and writes nothing: no line, no lock file, no folder. Never raises.
+
+    {"reason": "", ...} lets the run start; otherwise reason is one of the stage 2 blocks of
+    call_block (D3-2 B) or goal_budget_run_short when the budget left is below the run's need
+    (D3-1 B). RunGate still checks every call; passing here never lets a call start by itself."""
+
+    try:
+        need = run_need_cents(run_kind)
+    except KeyError:
+        return {"reason": "goal_budget_ledger_invalid", "detail": f"run_kind_unknown:{run_kind}",
+                "need_cents": 0, "left_cents": 0}
+    try:
+        ledger = read_ledger(budget_dir, goal_id, repo_root)
+        blocked, detail = call_block(ledger, usage_log)
+        if blocked:
+            return {"reason": blocked, "detail": detail, "need_cents": need, "left_cents": 0}
+        left = (ledger.budget_cents or 0) - ledger.spent_cents
+        if left < need:
+            return {"reason": RUN_SHORT, "detail": f"left {format_cents(max(0, left))}, this run needs {format_cents(need)}",
+                    "need_cents": need, "left_cents": max(0, left)}
+        return {"reason": "", "detail": "", "need_cents": need, "left_cents": left}
+    except Exception as exc:  # noqa: BLE001 - a check that cannot run never lets a run start
+        return {"reason": "goal_budget_ledger_invalid", "detail": type(exc).__name__, "need_cents": need, "left_cents": 0}
 
 
 def approval_state(ledger: Ledger, linked: dict[str, str], unreadable: str,

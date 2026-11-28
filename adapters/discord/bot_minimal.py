@@ -2350,6 +2350,82 @@ GOAL_CALL_BLOCKS = frozenset({"goal_budget_ledger_invalid", "goal_budget_ledger_
                               "goal_budget_usage_log_failed", "goal_budget_unsettled_call",
                               "goal_budget_usage_unverified", "goal_budget_stage_unknown"})
 
+# task-0252 (stage 3): why /go did not start a goal task's run, before anything was locked or moved.
+# The stage 2 blocks keep their GOAL_CALL_STOP_LABELS text; only the new short-budget reason has its own.
+GO_BUDGET_RUN_SHORT_LABEL = ("남은 목표 예산이 이 실행이 첫 리뷰 결과까지 가는 데 필요한 예약액보다 적어 시작하지 않았습니다. "
+                             "`/goal {goal_id} budget <지금보다 큰 총액>`으로 올린 뒤 아래 명령을 다시 보내세요(자동으로 다시 시작하지 않습니다)")
+GO_RUN_KIND_LABELS = {"modify": "실행", "revise": "수정 요청(revise)", "resume": "이어가기(resume)",
+                      "recheck": "재검토(recheck)", "report": "읽기 전용 확인"}
+
+
+def _go_run_kind(mode: str, read_only: bool, resume: bool) -> str:
+    """task-0252: the kind of run a /go starts, settled in the same order _run_worker_job runs them
+    (mode, then read-only, then resume, then a plain run). accept, reject and recover make no AI call
+    and are never asked about."""
+
+    if mode in ("revise", "recheck"):
+        return mode
+    if read_only:
+        return "report"
+    return "resume" if resume else "modify"
+
+
+def _go_budget_refusal(goal_brief: Any, task_id: str, run_kind: str, suffix: str) -> dict[str, Any] | None:
+    """task-0252 (stage 3): None when a goal task's run may start as far as its budget goes, else the
+    refusal /go returns. Only a task with a goal brief is checked; /work and other tasks never are.
+    Reads only (goal_budget.run_check): nothing is locked, moved, written or audited, and no event is
+    published, so the task, its wait, the Worker lock, worktrees and the ledger stay as they are."""
+
+    if goal_brief is None:
+        return None
+    goal_id = str(goal_brief.goal_id)
+    check = goal_budget.run_check(GOAL_BUDGET_DIR, goal_id, REPO_ROOT, claude_worker.USAGE_LOG, run_kind)
+    if not check.get("reason"):
+        return None
+    return {
+        **_error_payload(str(check["reason"])),
+        "budget_precheck": True,
+        "task_id": task_id,
+        "goal_id": goal_id,
+        "run_kind": run_kind,
+        "suffix": suffix,
+        "need_cents": int(check.get("need_cents") or 0),
+        "left_cents": int(check.get("left_cents") or 0),
+        "detail": str(check.get("detail") or ""),
+    }
+
+
+def _format_go_budget_refusal(result: dict[str, Any]) -> str:
+    """task-0252: the reply to a /go the budget check refused. It says nothing changed, and offers the
+    same command again only after a budget or a raise; a stage 2 block offers no AI call command."""
+
+    reason = str(result.get("reason") or "")
+    task_id = str(result.get("task_id") or "<task-id>")
+    goal_id = str(result.get("goal_id") or "<goal-id>")
+    run_kind = str(result.get("run_kind") or "")
+    suffix = str(result.get("suffix") or "")
+    command = f"`/go {task_id}" + (" revise <지시>" if suffix == "revise" else (f" {suffix}" if suffix else "")) + "`"
+    lines = [f"⛔ 실행 전 예산 검사로 시작하지 않음: {task_id} ({GO_RUN_KIND_LABELS.get(run_kind, run_kind)}) — 사유 `{reason}`"]
+    label = GO_BUDGET_RUN_SHORT_LABEL if reason == goal_budget.RUN_SHORT else GOAL_CALL_STOP_LABELS.get(reason, "")
+    if label:
+        lines.append("- " + label.replace("{goal_id}", goal_id))
+    if reason == goal_budget.RUN_SHORT:
+        stages = " + ".join(f"{'Worker' if stage == 'worker' else 'Reviewer'} {goal_budget.format_cents(goal_budget.RESERVE_CENTS[stage])}"
+                            for stage in goal_budget.RUN_STAGES.get(run_kind, ()))
+        lines.append(f"- 남은 예산 {goal_budget.format_cents(int(result.get('left_cents') or 0))} · 이 실행에 필요 "
+                     f"{goal_budget.format_cents(int(result.get('need_cents') or 0))} ({stages})")
+    elif result.get("detail"):
+        lines.append(f"- 상세: `{_discord_safe(str(result['detail'])[:200])}`")
+    lines.append("- task 상태와 기록, Worker 잠금, worktree, 예산 장부는 바꾸지 않았고 AI 호출도 하지 않았습니다.")
+    if run_kind in ("revise", "recheck"):
+        lines.append(f"- 최종 승인 대기(NEEDS_APPROVAL)는 그대로이며 `/go {task_id} accept`·`/go {task_id} reject`는 이 거절 전과 같이 보낼 수 있습니다.")
+    if reason in (goal_budget.RUN_SHORT, "goal_budget_required"):
+        what = "올린" if reason == goal_budget.RUN_SHORT else "정한"
+        lines.append(f"다음 선택지: 예산을 {what} 뒤 {command} 다시 보내기 · `/goal {goal_id} status` 확인 · `/status {task_id}` 상태 확인")
+    else:
+        lines.append(f"다음 선택지: 없음 (자동 복구 없음 · Owner 판단 필요) · `/goal {goal_id} status` 확인 · `/status {task_id}` 상태 확인")
+    return "\n".join(lines)
+
 
 def _format_goal_budget_error(result: dict[str, Any]) -> str:
     reason = str(result.get("reason") or "")
@@ -2699,9 +2775,61 @@ def _run_goal_status(goal_id: str) -> dict[str, Any]:
         # task-0244: what the goal's AI calls spent, and whether a new call would be blocked.
         block, block_detail = goal_budget.call_block(ledger, claude_worker.USAGE_LOG)
         result["budget"].update(spend=goal_budget.spend_summary(ledger), block=block, block_detail=block_detail)
-    result["next"] = _goal_budget_next(goal_id, str(result["next"]), approved, ledger.state, approval,
+    plain_next = str(result["next"])
+    result["next"] = _goal_budget_next(goal_id, plain_next, approved, ledger.state, approval,
                                        str(result["budget"].get("block") or ""))
+    if ledger.state == "ok" and not result["budget"].get("block") and result["next"] == plain_next:
+        # task-0252 (Owner decision D3-7 A): the /go the status names is judged by the same check /go runs.
+        result["next"] = _goal_run_check_next(goal_id, rows, approved, plain_next)
     return result
+
+
+def _goal_run_check_next(goal_id: str, rows: list[dict[str, Any]], approved: bool, next_command: str) -> str:
+    """task-0252: the next command once the run check of /go (goal_budget.run_check) is applied to the
+    task _goal_next_command named. A TODO task or a FAILED one whose run the budget left cannot cover
+    gets the raise first; a FAILED task that can only resume gets resume alone. Reads only.
+
+    A FAILED read-only task still shows resume as before (Owner decision D3-10 A, a separate task)."""
+
+    if not approved:
+        return next_command
+    for row in (row for row in rows if row.get("task_id")):
+        task_id, status = str(row["task_id"]), row.get("status", "")
+        if status in ("NEEDS_APPROVAL", "DOING"):
+            return next_command  # accept, reject, waiting and recover make no AI call
+        task_file = REPO_ROOT / "memory" / "tasks" / f"{task_id}.md"
+        if status == "TODO" and _goal_dependency_error(task_file):
+            continue
+        if status not in ("TODO", "FAILED"):
+            continue
+        try:
+            title = (_read_task_metadata(task_file) or {}).get("title", "") if task_file.is_file() else ""
+        except (OSError, UnicodeDecodeError):
+            return next_command
+        read_only = claude_worker.is_read_only_request(title)
+
+        def check(kind: str) -> dict[str, Any]:
+            return goal_budget.run_check(GOAL_BUDGET_DIR, goal_id, REPO_ROOT, claude_worker.USAGE_LOG, kind)
+
+        plain = check(_go_run_kind("", read_only, False))
+        cents = goal_budget.format_cents
+        if status == "FAILED" and not read_only:
+            if plain["reason"] != goal_budget.RUN_SHORT:
+                return next_command
+            resumed = check("resume")
+            if not resumed["reason"]:
+                return (f"`/go {task_id} resume` (실패한 변경을 이어서) · 다시 실행(`/go {task_id}`)은 "
+                        f"{cents(plain['need_cents'])}가 필요하고 남은 예산은 {cents(plain['left_cents'])}입니다")
+            if resumed["reason"] != goal_budget.RUN_SHORT:
+                return next_command
+            return (f"`/goal {goal_id} budget <지금보다 큰 총액>` (남은 예산 {cents(plain['left_cents'])}로는 "
+                    f"`/go {task_id}`({cents(plain['need_cents'])})도 `/go {task_id} resume`"
+                    f"({cents(resumed['need_cents'])})도 시작하지 않습니다. 올린 뒤 {next_command})")
+        if plain["reason"] == goal_budget.RUN_SHORT:
+            return (f"`/goal {goal_id} budget <지금보다 큰 총액>` (남은 예산 {cents(plain['left_cents'])}로는 "
+                    f"`/go {task_id}`({cents(plain['need_cents'])})를 시작하지 않습니다. 올린 뒤 {next_command})")
+        return next_command
+    return next_command
 
 
 # task-0243: how many budget changes /goal <goal-id> status shows, newest last.
@@ -3147,6 +3275,11 @@ def _run_go(command_text: str) -> dict[str, Any]:
             return _error_payload(f"{mode}_record_invalid")
         if goal_error:
             return _error_payload(goal_error)
+        # task-0252 (stage 3, check point B): before the lock, a goal task's budget. A refusal leaves
+        # NEEDS_APPROVAL, accept and reject, the record, the lock and the worktree as they are.
+        budget_refusal = _go_budget_refusal(goal_brief, task_id, _go_run_kind(mode, read_only, False), mode)
+        if budget_refusal is not None:
+            return budget_refusal
         if not _acquire_worker_locks():
             return _error_payload("worker_busy")
         # The locks stay held until _run_worker_job finishes.
@@ -3205,6 +3338,11 @@ def _run_go(command_text: str) -> dict[str, Any]:
     dependency_error = _goal_dependency_error(task_file)
     if dependency_error:
         return _error_payload(dependency_error)
+    # task-0252 (stage 3, check point A): before the lock, the status change and the worktree.
+    budget_refusal = _go_budget_refusal(goal_brief, task_id, _go_run_kind("", read_only, resume),
+                                        "resume" if resume else "")
+    if budget_refusal is not None:
+        return budget_refusal
     if not _acquire_worker_locks():
         return _error_payload("worker_busy")
     try:
@@ -4548,6 +4686,9 @@ def _run_command(command_text: str) -> dict[str, Any]:
 
 def _format_reply(pipeline_result: dict[str, Any]) -> str:
     result_type = pipeline_result.get("result_type")
+    if result_type == "error" and pipeline_result.get("budget_precheck"):
+        # task-0252: a /go the stage 3 budget check refused before anything was locked or moved.
+        return _format_go_budget_refusal(pipeline_result)
     if result_type in ("work_planned", "work_started", "work_result"):
         return _format_work_reply(pipeline_result)
     if result_type in ("lead_started", "lead_result"):
@@ -5527,6 +5668,27 @@ def _run_self_check_suite() -> dict[str, Any]:
                 and goal_budget.parse_amount("$5.00") == goal_budget.parse_amount("5") == (500, "")
             )
             _record("goal_budget_command", goal_budget_ok, f"missing={budget_missing} bad={budget_bad}")
+
+            # task-0252: the run check's amounts per kind, the kind order /go uses, and the reply to a
+            # refused /go. Built from a payload; nothing is read from or written to a real ledger.
+            short_reply = _format_reply({**_error_payload(goal_budget.RUN_SHORT), "budget_precheck": True,
+                                         "task_id": "task-9252-x", "goal_id": "goal-20990101-000000-000",
+                                         "run_kind": "modify", "suffix": "", "need_cents": 95, "left_cents": 60})
+            blocked_reply = _format_reply({**_error_payload("goal_budget_usage_log_failed"), "budget_precheck": True,
+                                           "task_id": "task-9252-x", "goal_id": "goal-20990101-000000-000",
+                                           "run_kind": "recheck", "suffix": "recheck", "need_cents": 35, "left_cents": 0})
+            goal_run_check_ok = (
+                {kind: goal_budget.run_need_cents(kind) for kind in goal_budget.RUN_STAGES}
+                == {"modify": 95, "revise": 95, "resume": 35, "recheck": 35, "report": 60}
+                and [_go_run_kind("revise", True, False), _go_run_kind("recheck", False, False), _go_run_kind("", True, False),
+                     _go_run_kind("", False, True), _go_run_kind("", False, False)] == ["revise", "recheck", "report", "resume", "modify"]
+                and "`goal_budget_run_short`" in short_reply and "남은 예산 $0.60 · 이 실행에 필요 $0.95 (Worker $0.60 + Reviewer $0.35)" in short_reply
+                and "예산을 올린 뒤 `/go task-9252-x` 다시 보내기" in short_reply
+                and "바꾸지 않았고 AI 호출도 하지 않았습니다" in short_reply
+                and "다음 선택지: 없음 (자동 복구 없음 · Owner 판단 필요)" in blocked_reply
+                and "NEEDS_APPROVAL" in blocked_reply and "`/go task-9252-x accept`" in blocked_reply
+            )
+            _record("goal_run_check", goal_run_check_ok, f"short={short_reply[:300]} blocked={blocked_reply[:300]}")
 
             # task-0242: the goal usage lines never show an unknown cost or an unreadable log as $0.
             usage_missing = _goal_usage_lines({"available": False, "reason": "usage_log_missing"})

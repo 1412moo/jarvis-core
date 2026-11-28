@@ -3462,7 +3462,8 @@ def goal_budget_flow(bot, clone: Path) -> None:
     go_source = go_source[:go_source.index("\ndef ", 10)]
     worker_source = (REPO_ROOT / "orchestrator" / "worker" / "claude_worker.py").read_text(encoding="utf-8")
     # task-0244: the Worker gets a goal task's call gate from the bot and never imports the ledger;
-    # /go still does not read it (the check before a run is stage 3).
+    # task-0252: /go reads it only through _go_budget_refusal (goal_budget.run_check, stage 3), checked
+    # in goal_budget_run_check_flow; _run_go itself still names neither the ledger nor its folder.
     check("goal budget: /go and the Worker pipeline never name the budget ledger",
           "goal_budget" not in go_source and "goal_budget" not in worker_source and "GOAL_BUDGET" not in go_source)
 
@@ -3816,10 +3817,12 @@ def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
         recheck_reply = bot._format_reply(rechecked)
         blocked_status = bot._run_command(f"/goal {g1} status")
         usage_log.write_text(kept_log, encoding="utf-8")
+        # task-0252 (D3-8 B): /go itself now refuses it before the lock, so the wait is never touched.
         check("goal call: a recheck the usage log cannot confirm makes no call and leaves the wait as it is",
-              rechecked.get("reason") == "goal_budget_usage_unverified" and status_of(t1) == "NEEDS_APPROVAL"
-              and f"AI 호출이 없는 `/go {t1} accept` 최종 승인 · `/go {t1} reject` 거절만" in recheck_reply
-              and "다음 선택지: 없음" not in recheck_reply
+              rechecked.get("reason") == "goal_budget_usage_unverified" and rechecked.get("budget_precheck") is True
+              and status_of(t1) == "NEEDS_APPROVAL"
+              and f"`/go {t1} accept`·`/go {t1} reject`는 이 거절 전과 같이 보낼 수 있습니다" in recheck_reply
+              and "다음 선택지: 없음 (자동 복구 없음 · Owner 판단 필요)" in recheck_reply
               and (blocked_status.get("budget") or {}).get("block") == "goal_budget_usage_unverified"
               and "AI 호출 차단" in bot._format_reply(blocked_status)
               and events(g1)[2:] == ["reserve", "settle", "reserve", "settle"], recheck_reply)
@@ -3828,20 +3831,24 @@ def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
               accepted.get("ok") is True and status_of(t1) == "DONE" and events(g1)[2:] == ["reserve", "settle", "reserve", "settle"],
               f"{accepted.get('stage')}:{accepted.get('reason')}")
 
+        # task-0252 (D3-8 B): $0.60 covers the Worker call but not the Reviewer call, so /go refuses the
+        # run before it starts. A stop between calls is still checked below (the repair Worker and the
+        # invalid-review retry), through /go and with nothing turned off.
         g2, t2 = new_task("0.60")
         short = run(t2)
         short_reply = bot._format_reply(short)
         short_status = bot._format_reply(bot._run_command(f"/goal {g2} status"))
-        check("goal call: a budget that runs out stops before the next call; the finished call's work is kept",
-              short.get("stage") == "reviewer" and short.get("reason") == "goal_budget_exhausted" and status_of(t2) == "FAILED"
-              and events(g2)[2:] == ["reserve", "settle"] and f"`/goal {g2} budget <지금보다 큰 총액>`" in short_reply
-              and f"`/go {t2} resume`" in short_reply and "남음 $0.00" in short_status,
+        check("goal call: a budget below a run's first review stops /go before the run; nothing is written",
+              short.get("reason") == "goal_budget_run_short" and short.get("budget_precheck") is True
+              and status_of(t2) == "TODO" and events(g2)[2:] == []
+              and f"`/goal {g2} budget <지금보다 큰 총액>`" in short_reply and f"`/go {t2}` 다시 보내기" in short_reply
+              and "남음 $0.60" in short_status,
               f"{short.get('stage')}:{short.get('reason')} {short_reply}")
         bot._run_command(f"/goal {g2} budget 2")
-        check("goal call: a raise starts nothing by itself", status_of(t2) == "FAILED" and events(g2)[-1] == "budget_raise")
-        resumed = run(t2, " resume")
-        check("goal call: after a raise the Owner's resume carries on and its calls go through the ledger",
-              resumed.get("awaiting_owner") is True and events(g2)[-2:] == ["reserve", "settle"],
+        check("goal call: a raise starts nothing by itself", status_of(t2) == "TODO" and events(g2)[-1] == "budget_raise")
+        resumed = run(t2)
+        check("goal call: after a raise the Owner's /go runs and its calls go through the ledger",
+              resumed.get("awaiting_owner") is True and events(g2)[-4:] == ["reserve", "settle", "reserve", "settle"],
               f"{resumed.get('stage')}:{resumed.get('reason')}")
 
         g3, t3 = new_task("10")
@@ -3860,7 +3867,8 @@ def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
               and status_of(t3) == "FAILED" and "다음 선택지: 없음 (자동 복구 없음 · Owner 판단 필요)" in unlogged_reply,
               f"{unlogged_run.get('stage')}:{unlogged_run.get('reason')} {unlogged_reply}")
         check("goal call: a new run of that goal (resume, a new gate) is blocked from the ledger before any call",
-              again.get("reason") == "goal_budget_usage_log_failed" and events(g3)[2:] == ["reserve", "settle"]
+              again.get("reason") == "goal_budget_usage_log_failed" and again.get("budget_precheck") is True
+              and status_of(t3) == "FAILED" and events(g3)[2:] == ["reserve", "settle"]
               and (g3_status.get("budget") or {}).get("block") == "goal_budget_usage_log_failed"
               and str(g3_status.get("next") or "").startswith("바로 보낼 명령이 없습니다 (이 목표의 AI 호출이 막혀"),
               f"{again.get('reason')} {events(g3)} {g3_status.get('next')}")
@@ -3868,8 +3876,10 @@ def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
         g4, t4 = new_task("10")
         (bot.GOAL_BUDGET_DIR / f"{g4}.jsonl").unlink()
         no_ledger = run(t4)
+        # task-0252 (D3-8 B): /go refuses it before the run; the task stays TODO.
         check("goal call: a goal task whose goal has no ledger is stopped before its first call",
-              no_ledger.get("stage") == "worker" and no_ledger.get("reason") == "goal_budget_required" and status_of(t4) == "FAILED",
+              no_ledger.get("reason") == "goal_budget_required" and no_ledger.get("budget_precheck") is True
+              and status_of(t4) == "TODO" and not (bot.GOAL_BUDGET_DIR / f"{g4}.jsonl").exists(),
               f"{no_ledger.get('stage')}:{no_ledger.get('reason')}")
         # task-0244 self-review 2: status points an approved goal without a ledger to the budget command.
         check("goal call: status of an approved goal without a ledger names the budget command before /go",
@@ -3912,12 +3922,14 @@ def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
               revised.get("awaiting_owner") is True and events(g2)[-4:] == ["reserve", "settle", "reserve", "settle"]
               and goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g2, bot.REPO_ROOT).spent_cents == 190,
               f"{revised.get('stage')}:{revised.get('reason')} {events(g2)}")
+        revise_attempts = sorted(claude_worker.WORKTREE_ROOT.glob(f"{t2}*"))
         cut_revise = run(t2, " revise 한 번 더 다듬어 줘")
-        check("goal call: a revise the budget cannot cover stops before its Worker and keeps the instruction",
-              cut_revise.get("stage") == "worker" and cut_revise.get("reason") == "goal_budget_exhausted"
-              and status_of(t2) == "FAILED" and events(g2)[-1] == "settle"
-              and claude_worker._pending_revision_path(Path(str(cut_revise.get("worktree") or "."))).exists(),
-              f"{cut_revise.get('stage')}:{cut_revise.get('reason')} {cut_revise.get('worktree')}")
+        # task-0252 (D3-8 B): /go refuses it before the approval, so the wait stays and no instruction is kept.
+        check("goal call: a revise the budget cannot cover is refused at /go; the wait stays and no instruction is kept",
+              cut_revise.get("reason") == "goal_budget_run_short" and cut_revise.get("budget_precheck") is True
+              and status_of(t2) == "NEEDS_APPROVAL" and events(g2)[-1] == "settle"
+              and not any(claude_worker._pending_revision_path(path).exists() for path in revise_attempts),
+              f"{cut_revise.get('stage')}:{cut_revise.get('reason')} {status_of(t2)}")
 
         # A read-only report through the bot.
         claude_lead._run_claude = answer(goal_answer([goal_task(
@@ -3933,11 +3945,12 @@ def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
             report_done = run(t7)
         finally:
             os.environ["FAKE_WORKER"] = "ok"
+        # task-0252 (D3-8 B): /go refuses it before the run; the task stays TODO.
         check("goal call: a read-only report the budget cannot cover makes no call and offers a plain /go after a raise",
-              short_report.get("reason") == "goal_budget_exhausted" and short_report.get("read_only") is True
-              and short_report_state == "FAILED" and short_report_events[2:] == [] and f"`/go {t7}` 다시 실행" in short_report_reply,
-              str((short_report.get("reason"), short_report.get("read_only"), short_report_state, short_report_events,
-                   f"`/go {t7}` 다시 실행" in short_report_reply, short_report_reply[-200:])))
+              short_report.get("reason") == "goal_budget_run_short" and short_report.get("run_kind") == "report"
+              and short_report_state == "TODO" and short_report_events[2:] == [] and f"`/go {t7}` 다시 보내기" in short_report_reply,
+              str((short_report.get("reason"), short_report.get("run_kind"), short_report_state, short_report_events,
+                   short_report_reply[-200:])))
         check("goal call: after the raise the read-only report runs through the ledger at its real cost",
               report_done.get("ok") is True and status_of(t7) == "DONE" and events(g7)[-2:] == ["reserve", "settle"]
               and [e["charged_cents"] for e in goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g7, bot.REPO_ROOT).settles] == [10],
@@ -3951,6 +3964,307 @@ def goal_budget_call_flow(bot, clone: Path, status_of) -> None:
             os.environ.pop("FAKE_STATE", None)
         else:
             os.environ["FAKE_STATE"] = previous_state
+
+
+def goal_budget_run_check_unit(clone: Path) -> None:
+    """task-0252 (stage 3): goal_budget.run_check reads only, and refuses a run of each kind below its
+    need by one cent, a goal without a ledger and each of the stage 2 blocks."""
+
+    import goal_budget
+
+    root = clone.parent / "goal-run-check-unit"
+    shutil.rmtree(root, ignore_errors=True)
+    budget_dir, usage_log = root / "budgets", root / "usage.jsonl"
+    goal_id = "goal-20990102-000000-001"
+
+    def state() -> tuple:
+        return (tuple(sorted(p.name for p in budget_dir.iterdir())) if budget_dir.exists() else None,
+                goal_budget.ledger_path(budget_dir, goal_id).read_bytes() if goal_budget.ledger_path(budget_dir, goal_id).exists() else None,
+                usage_log.read_bytes() if usage_log.exists() else None)
+
+    missing = goal_budget.run_check(budget_dir, goal_id, clone, usage_log, "modify")
+    check("run check: a goal without a ledger is refused and no folder is made",
+          missing["reason"] == "goal_budget_required" and not budget_dir.exists(), str(missing))
+    check("run check: the need of each kind is its first review's reserves",
+          {kind: goal_budget.run_need_cents(kind) for kind in goal_budget.RUN_STAGES}
+          == {"modify": 95, "revise": 95, "resume": 35, "recheck": 35, "report": 60})
+    edges = []
+    for kind, need in (("modify", 95), ("revise", 95), ("resume", 35), ("recheck", 35), ("report", 60)):
+        shutil.rmtree(budget_dir, ignore_errors=True)
+        goal_budget.set_budget(budget_dir, goal_id, clone, need - 1, "smoke")
+        before = state()
+        short = goal_budget.run_check(budget_dir, goal_id, clone, usage_log, kind)
+        after_short = state()
+        goal_budget.set_budget(budget_dir, goal_id, clone, need, "smoke")
+        enough = goal_budget.run_check(budget_dir, goal_id, clone, usage_log, kind)
+        edges.append(short["reason"] == goal_budget.RUN_SHORT and short["need_cents"] == need
+                     and short["left_cents"] == need - 1 and before == after_short
+                     and enough["reason"] == "" and enough["left_cents"] == need)
+    check("run check: a cent below the need is short and the need itself passes, for every kind", all(edges), str(edges))
+    unknown = goal_budget.run_check(budget_dir, goal_id, clone, usage_log, "accept")
+    check("run check: a kind it does not know is refused", unknown["reason"] == "goal_budget_ledger_invalid", str(unknown))
+
+    # The stage 2 blocks, made by a gate the way a run makes them.
+    def gate() -> "goal_budget.RunGate":
+        return goal_budget.RunGate(budget_dir, goal_id, "task-9252-unit", clone, usage_log, wait_seconds=0)
+
+    shutil.rmtree(budget_dir, ignore_errors=True)
+    goal_budget.set_budget(budget_dir, goal_id, clone, 1000, "smoke")
+    open_ticket, _r, _d = gate().before("worker")
+    unsettled = goal_budget.run_check(budget_dir, goal_id, clone, usage_log, "modify")
+    gate().after(open_ticket, None, "ok", False)
+    failed = goal_budget.run_check(budget_dir, goal_id, clone, usage_log, "resume")
+    shutil.rmtree(budget_dir, ignore_errors=True)
+    goal_budget.set_budget(budget_dir, goal_id, clone, 1000, "smoke")
+    ticket, _r, _d = gate().before("reviewer")
+    gate().after(ticket, None, "ok", True)  # settled as logged, but no usage line exists
+    unverified = goal_budget.run_check(budget_dir, goal_id, clone, usage_log, "recheck")
+    ledger_file = goal_budget.ledger_path(budget_dir, goal_id)
+    ledger_file.write_bytes(ledger_file.read_bytes()[:-1])
+    kept = state()
+    corrupt = goal_budget.run_check(budget_dir, goal_id, clone, usage_log, "report")
+    check("run check: each stage 2 block refuses a run before it starts",
+          [unsettled["reason"], failed["reason"], unverified["reason"], corrupt["reason"]]
+          == ["goal_budget_unsettled_call", "goal_budget_usage_log_failed", "goal_budget_usage_unverified",
+              "goal_budget_ledger_invalid"],
+          str([unsettled, failed, unverified, corrupt]))
+    check("run check: a refusal writes nothing", state() == kept)
+    source = Path(goal_budget.__file__).read_text(encoding="utf-8")
+    run_source = source[source.index("def run_check("):source.index("def approval_state(")]
+    check("run check: it reads only and has no switch to turn it off",
+          all(word not in run_source for word in ("take_lock", ".append(", "set_budget", "os.environ", "mkdir", "open(")),
+          run_source[:200])
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def goal_budget_run_check_flow(bot, clone: Path, status_of) -> None:
+    """task-0252 (stage 3): /go checks a goal task's budget before the Worker lock, the status change
+    and the worktree. A refusal changes nothing; the Owner sends the same command after a raise; the
+    status's next command agrees with what /go would do."""
+
+    import time
+
+    import claude_lead
+    import goal_budget
+
+    def answer(text: str):
+        payload = {"result": text, "total_cost_usd": 0.1}
+        return lambda prompt, root: subprocess.CompletedProcess(["claude"], 0, json.dumps(payload), "")
+
+    real_run_claude, real_plan_dir, real_log = claude_lead._run_claude, bot.GOAL_PLAN_DIR, claude_worker.USAGE_LOG
+    real_audit = bot._audit_owner_approval
+    usage_log = clone.parent / "goal-run-check-usage.jsonl"
+    usage_log.unlink(missing_ok=True)
+    claude_worker.USAGE_LOG = usage_log
+    claude_lead.LEAD_REPO_ROOT = clone
+    bot.GOAL_PLAN_DIR = clone.parent / "goal-run-check-plans"
+    approvals: list[dict] = []
+    os.environ["FAKE_WORKER"], os.environ["FAKE_REVIEW"] = "ok", "pass"
+
+    def new_task(budget: str, task: dict | None = None) -> tuple[str, str]:
+        time.sleep(0.01)
+        claude_lead._run_claude = answer(goal_answer([task or goal_task("T1", title="용어 실행 전 예산 정리")]))
+        goal_id = str(bot._run_goal_job("Studyroom 용어집을 실행 전 예산 안에서 정리해 줘").get("goal_id") or "")
+        bot._run_command(f"/goal {goal_id} budget {budget}")
+        made = bot._run_command(f"/goal {goal_id} approve").get("created") or [{}]
+        return goal_id, str(made[0].get("task_id") or "")
+
+    def job(begun: dict) -> dict:
+        if begun.get("result_type") != "work_started":
+            return begun
+        return bot._run_worker_job(str(begun["task_id"]), begun["request"], begun["command"], bool(begun.get("resume")),
+                                   bool(begun.get("accept")), None, begun["work_kind"], bool(begun.get("read_only")),
+                                   str(begun.get("mode") or ""), str(begun.get("instruction") or ""), begun.get("goal_brief"))
+
+    def snapshot(task_id: str, goal_id: str) -> tuple:
+        ledger = goal_budget.ledger_path(bot.GOAL_BUDGET_DIR, goal_id)
+        root = claude_worker.WORKTREE_ROOT
+        return ((clone / "memory" / "tasks" / f"{task_id}.md").read_bytes(),
+                git(["worktree", "list", "--porcelain"], clone), git(["branch", "--list"], clone),
+                tuple(sorted(p.name for p in root.iterdir())) if root.exists() else (),
+                ledger.read_bytes() if ledger.exists() else None,
+                tuple(sorted(p.name for p in bot.GOAL_BUDGET_DIR.iterdir())) if bot.GOAL_BUDGET_DIR.exists() else (),
+                usage_log.read_bytes() if usage_log.exists() else None, len(approvals))
+
+    def lock_free() -> bool:
+        took = bot._acquire_worker_locks()
+        if took:
+            bot._release_worker_locks()
+        return took
+
+    def raise_to(goal_id: str, amount: str) -> None:
+        bot._run_command(f"/goal {goal_id} budget {amount}")
+
+    def next_of(goal_id: str) -> str:
+        return str(bot._run_command(f"/goal {goal_id} status").get("next") or "")
+
+    bot._audit_owner_approval = lambda **kw: approvals.append(kw) or None
+    try:
+        # A plain run: a cent short is refused with nothing changed; the need itself starts it.
+        g1, t1 = new_task("0.94")
+        before = snapshot(t1, g1)
+        status_short = next_of(g1)
+        refused = bot._run_command(f"/go {t1}")
+        reply = bot._format_reply(refused)
+        check("run check: a plain /go a cent short is refused before anything is locked, moved or created",
+              refused.get("reason") == goal_budget.RUN_SHORT and refused.get("budget_precheck") is True
+              and refused.get("need_cents") == 95 and refused.get("left_cents") == 94
+              and snapshot(t1, g1) == before and status_of(t1) == "TODO" and lock_free(), str(refused))
+        check("run check: the refusal says what is left, what the run needs and to send the same /go after a raise",
+              "남은 예산 $0.94 · 이 실행에 필요 $0.95 (Worker $0.60 + Reviewer $0.35)" in reply
+              and f"예산을 올린 뒤 `/go {t1}` 다시 보내기" in reply and "AI 호출도 하지 않았습니다" in reply, reply)
+        check("run check: status names the raise before that /go",
+              status_short.startswith(f"`/goal {g1} budget <지금보다 큰 총액>`") and f"`/go {t1}`($0.95)" in status_short, status_short)
+        raise_to(g1, "0.95")
+        check("run check: a raise starts nothing by itself", status_of(t1) == "TODO" and lock_free())
+        check("run check: at the need status names /go as before", next_of(g1) == f"`/go {t1}`", next_of(g1))
+        waited = job(bot._run_command(f"/go {t1}"))
+        check("run check: at exactly the need the Owner's /go runs through the ledger to the final approval",
+              waited.get("awaiting_owner") is True and status_of(t1) == "NEEDS_APPROVAL"
+              and goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g1, bot.REPO_ROOT).spent_cents == 95,
+              f"{waited.get('stage')}:{waited.get('reason')}")
+
+        # recheck and revise (check point B) keep the wait, accept and reject, and write no audit.
+        task_file = clone / "memory" / "tasks" / f"{t1}.md"
+        before = snapshot(t1, g1)
+        recheck = bot._run_command(f"/go {t1} recheck")
+        recheck_reply = bot._format_reply(recheck)
+        check("run check: a recheck short of a Reviewer call is refused and the wait stays as it is",
+              recheck.get("reason") == goal_budget.RUN_SHORT and recheck.get("need_cents") == 35
+              and recheck.get("left_cents") == 0 and snapshot(t1, g1) == before and status_of(t1) == "NEEDS_APPROVAL"
+              and bot._final_review_record(task_file) is not None and lock_free()
+              and f"`/go {t1} accept`·`/go {t1} reject`는 이 거절 전과 같이" in recheck_reply, recheck_reply)
+        check("run check: the existing refusals come first",
+              bot._run_command(f"/go {t1}").get("reason") == "status_not_startable:NEEDS_APPROVAL"
+              and bot._run_command(f"/go {t1} resume").get("reason") == "status_not_startable:NEEDS_APPROVAL")
+        raise_to(g1, "1.30")
+        rechecked = job(bot._run_command(f"/go {t1} recheck"))
+        check("run check: at exactly a Reviewer call the recheck runs and the wait stays",
+              status_of(t1) == "NEEDS_APPROVAL" and rechecked.get("awaiting_owner") is True
+              and goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g1, bot.REPO_ROOT).spent_cents == 130,
+              f"{rechecked.get('stage')}:{rechecked.get('reason')}")
+        raise_to(g1, "2.24")
+        before = snapshot(t1, g1)
+        attempts = sorted(claude_worker.WORKTREE_ROOT.glob(f"{t1}*"))
+        revise = bot._run_command(f"/go {t1} revise 예문을 더 다듬어 줘")
+        check("run check: a revise a cent short is refused; the wait, accept and reject stay and no instruction is kept",
+              revise.get("reason") == goal_budget.RUN_SHORT and revise.get("need_cents") == 95 and revise.get("left_cents") == 94
+              and snapshot(t1, g1) == before and status_of(t1) == "NEEDS_APPROVAL"
+              and bot._accept_record(task_file, "NEEDS_APPROVAL") is not None
+              and not any(claude_worker._pending_revision_path(path).exists() for path in attempts) and lock_free(),
+              str(revise))
+        raise_to(g1, "2.25")
+        revised = job(bot._run_command(f"/go {t1} revise 예문을 더 다듬어 줘"))
+        check("run check: at exactly the need the revise runs through the ledger",
+              revised.get("awaiting_owner") is True
+              and goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g1, bot.REPO_ROOT).spent_cents == 225,
+              f"{revised.get('stage')}:{revised.get('reason')}")
+        accepted = job(bot._run_command(f"/go {t1} accept"))
+        check("run check: accept makes no AI call and is not checked, with nothing left",
+              accepted.get("ok") is True and status_of(t1) == "DONE", f"{accepted.get('stage')}:{accepted.get('reason')}")
+
+        # resume (check point A): a FAILED task with 35 left can only resume; status and /go agree.
+        g2, t2 = new_task("0.95")
+        os.environ["FAKE_WORKER"] = "fail"
+        try:
+            job(bot._run_command(f"/go {t2}"))
+        finally:
+            os.environ["FAKE_WORKER"] = "ok"
+        ledger = goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g2, bot.REPO_ROOT)
+        check("run check: a failed Worker call spent its reserve", status_of(t2) == "FAILED" and ledger.spent_cents == 60,
+              f"{status_of(t2)} {ledger.spent_cents}")
+        resume_only = next_of(g2)
+        before = snapshot(t2, g2)
+        plain = bot._run_command(f"/go {t2}")
+        check("run check: with a Reviewer call left status names resume alone and a plain /go is refused",
+              resume_only.startswith(f"`/go {t2} resume`") and "$0.95" in resume_only and "$0.35" in resume_only
+              and plain.get("reason") == goal_budget.RUN_SHORT and snapshot(t2, g2) == before, resume_only)
+        resumed = bot._run_command(f"/go {t2} resume")
+        check("run check: at exactly a Reviewer call resume starts", resumed.get("result_type") == "work_started", str(resumed))
+        job(resumed)
+
+        # A FAILED task with nothing left: neither /go nor resume starts, and status names the raise.
+        g3, t3 = new_task("0.95")
+        job(bot._run_command(f"/go {t3}"))
+        bot._run_command(f"/go {t3} reject")
+        check("run check: a rejected candidate leaves the task FAILED with the budget spent",
+              status_of(t3) == "FAILED" and goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g3, bot.REPO_ROOT).spent_cents == 95)
+        both_short = next_of(g3)
+        before = snapshot(t3, g3)
+        short_resume, short_plain = bot._run_command(f"/go {t3} resume"), bot._run_command(f"/go {t3}")
+        check("run check: with nothing left status names the raise and both /go are refused with nothing changed",
+              both_short.startswith(f"`/goal {g3} budget <지금보다 큰 총액>`") and f"`/go {t3} resume`($0.35)" in both_short
+              and short_resume.get("reason") == goal_budget.RUN_SHORT and short_resume.get("need_cents") == 35
+              and short_plain.get("reason") == goal_budget.RUN_SHORT and snapshot(t3, g3) == before and lock_free(),
+              both_short)
+        raise_to(g3, "1.30")
+        check("run check: after a raise to a Reviewer call status names resume alone", next_of(g3).startswith(f"`/go {t3} resume`"),
+              next_of(g3))
+        raise_to(g3, "1.90")
+        check("run check: with a whole run left status names both as before",
+              next_of(g3) == f"`/go {t3}` (다시 실행) 또는 `/go {t3} resume` (실패한 변경을 이어서)", next_of(g3))
+
+        # A stage 2 block and a ledger that cannot be read, at check point A.
+        g5, t5 = new_task("0.95")
+        os.environ["FAKE_WORKER"] = "fail"
+        try:
+            job(bot._run_command(f"/go {t5}"))
+        finally:
+            os.environ["FAKE_WORKER"] = "ok"
+        ticket, _r, _d = goal_budget.RunGate(bot.GOAL_BUDGET_DIR, g5, t5, bot.REPO_ROOT, usage_log, wait_seconds=0).before("reviewer")
+        check("run check: a stray reserve blocks the goal", ticket is not None)
+        before = snapshot(t5, g5)
+        unsettled = bot._run_command(f"/go {t5} resume")
+        unsettled_reply = bot._format_reply(unsettled)
+        check("run check: a stage 2 block refuses /go with nothing changed and no command that makes a call",
+              unsettled.get("reason") == "goal_budget_unsettled_call" and snapshot(t5, g5) == before
+              and status_of(t5) == "FAILED" and "다음 선택지: 없음 (자동 복구 없음 · Owner 판단 필요)" in unsettled_reply,
+              unsettled_reply)
+        ledger_file = goal_budget.ledger_path(bot.GOAL_BUDGET_DIR, g5)
+        kept_ledger = ledger_file.read_bytes()
+        ledger_file.write_bytes(kept_ledger[:-1])
+        before = snapshot(t5, g5)
+        corrupt = bot._run_command(f"/go {t5}")
+        check("run check: a ledger that cannot be read refuses /go and is left as it is",
+              corrupt.get("reason") == "goal_budget_ledger_invalid" and snapshot(t5, g5) == before, str(corrupt))
+        ledger_file.write_bytes(kept_ledger)
+
+        # A read-only goal task (report): 60 is its need.
+        g6, t6 = new_task("0.59", goal_task("T1", kind="daily_ai_radar", mode="read_only", title="머리말 실행 전 예산 점검",
+                                             paths=["apps/daily-ai-radar/README.md"], worker_request="머리말 문구를 본다"))
+        before = snapshot(t6, g6)
+        short_report = bot._run_command(f"/go {t6}")
+        report_status = next_of(g6)
+        check("run check: a read-only run a cent short is refused with nothing changed",
+              short_report.get("reason") == goal_budget.RUN_SHORT and short_report.get("need_cents") == 60
+              and short_report.get("run_kind") == "report" and snapshot(t6, g6) == before and status_of(t6) == "TODO"
+              and f"`/go {t6}`($0.60)" in report_status, f"{short_report} {report_status}")
+        raise_to(g6, "0.60")
+        os.environ["FAKE_WORKER"] = "report"
+        try:
+            reported = job(bot._run_command(f"/go {t6}"))
+        finally:
+            os.environ["FAKE_WORKER"] = "ok"
+        check("run check: at exactly its need the read-only run goes through the ledger",
+              reported.get("ok") is True and status_of(t6) == "DONE", f"{reported.get('stage')}:{reported.get('reason')}")
+
+        # Static: /go reads the budget only through the read-only check, and nothing turns it off.
+        source = Path(bot.__file__).read_text(encoding="utf-8")
+        go_source = source[source.index("def _run_go("):]
+        go_source = go_source[:go_source.index("\ndef ", 10)]
+        refusal_source = source[source.index("def _go_budget_refusal("):]
+        refusal_source = refusal_source[:refusal_source.index("\ndef ", 10)]
+        check("run check: /go asks the budget only through run_check and has no switch to skip it",
+              go_source.count("_go_budget_refusal(") == 2 and "goal_budget" not in go_source and "GOAL_BUDGET" not in go_source
+              and "goal_budget.run_check(" in refusal_source
+              and all(word not in refusal_source for word in ("take_lock", "RunGate", ".append(", "set_budget", "os.environ")),
+              refusal_source[:300])
+    finally:
+        bot._audit_owner_approval = real_audit
+        claude_lead._run_claude, bot.GOAL_PLAN_DIR = real_run_claude, real_plan_dir
+        claude_worker.USAGE_LOG = real_log
+        claude_lead.LEAD_REPO_ROOT = None
+        os.environ["FAKE_WORKER"], os.environ["FAKE_REVIEW"] = "ok", "pass"
 
 
 def discussion_flow(bot, clone: Path, status_of) -> None:
@@ -4435,6 +4749,8 @@ def bot_flow(clone: Path, worktrees: Path) -> None:
     goal_approve_flow(bot, clone, status_of)
     goal_budget_flow(bot, clone)
     goal_budget_call_flow(bot, clone, status_of)
+    goal_budget_run_check_unit(clone)
+    goal_budget_run_check_flow(bot, clone, status_of)
     discussion_flow(bot, clone, status_of)
     call_flow(bot, clone)
     report_bot_flow(bot, clone, status_of)
