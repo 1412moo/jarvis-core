@@ -2659,6 +2659,11 @@ def goal_approve_flow(bot, clone: Path, status_of) -> None:
               budgeted.get("result_type") == "goal_budget" and budgeted.get("event") == "budget_set"
               and budgeted.get("amount_cents") == 1000 and budgeted.get("seq") == 1
               and "지정 $10.00" in bot._format_reply(budgeted), str(budgeted))
+        budget_reply = bot._format_reply(budgeted)
+        check("goal budget: the budget reply says /go and each AI call are checked against it (task-0254)",
+              "아직 적용 전" not in budget_reply
+              and "목표 task의 실행은 `/go` 전에, AI 호출은 호출마다 이 예산으로 검사합니다." in budget_reply
+              and "지정만으로는 실행, task 생성, 상태 변경을 하지 않았습니다." in budget_reply, budget_reply)
 
         # task-0241: `/goal <goal-id> status` reads the plan and the linked tasks and writes nothing.
         pending = bot._run_command(f"/goal {goal_id} status")
@@ -4247,6 +4252,32 @@ def goal_budget_run_check_flow(bot, clone: Path, status_of) -> None:
             os.environ["FAKE_WORKER"] = "ok"
         check("run check: at exactly its need the read-only run goes through the ledger",
               reported.get("ok") is True and status_of(t6) == "DONE", f"{reported.get('stage')}:{reported.get('reason')}")
+
+        # task-0254 (D3-10): a FAILED read-only goal task is offered a re-run only, as /go refuses resume.
+        def failed_read_only(budget: str, title: str) -> tuple[str, str]:
+            goal_id, task_id = new_task(budget, goal_task("T1", kind="daily_ai_radar", mode="read_only", title=title,
+                                                          paths=["apps/daily-ai-radar/README.md"],
+                                                          worker_request="머리말 문구를 본다"))
+            os.environ["FAKE_WORKER"] = "reportempty"
+            try:
+                job(bot._run_command(f"/go {task_id}"))
+            finally:
+                os.environ["FAKE_WORKER"] = "ok"
+            return goal_id, task_id
+
+        rerun = "(다시 실행 · 읽기 전용 task는 resume이 없습니다)"
+        g7, t7 = failed_read_only("5", "머리말 실패 뒤 다시 점검")
+        read_only_next = next_of(g7)
+        check("goal status: a FAILED read-only task is offered a re-run and no resume, which /go refuses",
+              status_of(t7) == "FAILED" and read_only_next == f"`/go {t7}` {rerun}" and "resume`" not in read_only_next
+              and bot._run_command(f"/go {t7} resume").get("reason") == "resume_not_for_read_only", read_only_next)
+        g8, t8 = failed_read_only("0.60", "머리말 실패 뒤 예산 점검")
+        spent8 = goal_budget.read_ledger(bot.GOAL_BUDGET_DIR, g8, bot.REPO_ROOT).spent_cents
+        short_read_only = next_of(g8)
+        check("goal status: a FAILED read-only task the budget cannot re-run names the raise, then the re-run alone",
+              status_of(t8) == "FAILED" and spent8 > 0 and short_read_only.startswith(f"`/goal {g8} budget <지금보다 큰 총액>`")
+              and short_read_only.endswith(f"올린 뒤 `/go {t8}` {rerun})") and "resume`" not in short_read_only,
+              f"{spent8} {short_read_only}")
 
         # Static: /go reads the budget only through the read-only check, and nothing turns it off.
         source = Path(bot.__file__).read_text(encoding="utf-8")

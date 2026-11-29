@@ -2309,7 +2309,9 @@ def _format_goal_budget_reply(result: dict[str, Any]) -> str:
     return "\n".join([
         f"💰 목표 예산 `{result.get('goal_id')}` {what} (예산 장부 {result.get('seq')}번째 줄)",
         "- 금액은 API 환산 추정 기준의 총액입니다. 낮출 수 없고 더 큰 총액으로만 올릴 수 있습니다.",
-        "- 호출별 예산 통제는 아직 적용 전입니다. 실행, task 생성, 상태 변경은 하지 않았습니다.",
+        # task-0254: per-call control applies since task-0244 and the run check since task-0252.
+        "- 목표 task의 실행은 `/go` 전에, AI 호출은 호출마다 이 예산으로 검사합니다. "
+        "지정만으로는 실행, task 생성, 상태 변경을 하지 않았습니다.",
     ])
 
 
@@ -2682,6 +2684,18 @@ def _format_goal_approve_reply(result: dict[str, Any]) -> str:
 GOAL_STATUS_TITLE_CHARS = 50
 
 
+def _goal_task_read_only(task_id: str) -> bool:
+    """task-0254: whether /go would run this task read-only, from its title as /go reads it
+    (claude_worker.is_read_only_request). An unreadable record counts as not read-only."""
+
+    task_file = REPO_ROOT / "memory" / "tasks" / f"{task_id}.md"
+    try:
+        title = (_read_task_metadata(task_file) or {}).get("title", "") if task_file.is_file() else ""
+    except (OSError, UnicodeDecodeError):
+        return False
+    return claude_worker.is_read_only_request(title)
+
+
 def _goal_next_command(goal_id: str, rows: list[dict[str, str]], approved: bool) -> str:
     """task-0241: the one Owner command that comes next in plan order, or what is waited on. Only
     names a command; nothing is run or changed here."""
@@ -2701,6 +2715,9 @@ def _goal_next_command(goal_id: str, rows: list[dict[str, str]], approved: bool)
         if status == "DOING":
             return f"`{task_id}` 실행 중(DOING)입니다. 결과를 기다립니다. Worker 없이 멈췄으면 `/go {task_id} recover`"
         if status == "FAILED":
+            # task-0254 (D3-10): /go refuses resume for a read-only task (resume_not_for_read_only).
+            if _goal_task_read_only(task_id):
+                return f"`/go {task_id}` (다시 실행 · 읽기 전용 task는 resume이 없습니다)"
             return f"`/go {task_id}` (다시 실행) 또는 `/go {task_id} resume` (실패한 변경을 이어서)"
         if status == "TODO" and not _goal_dependency_error(REPO_ROOT / "memory" / "tasks" / f"{task_id}.md"):
             return f"`/go {task_id}`"
@@ -2789,7 +2806,8 @@ def _goal_run_check_next(goal_id: str, rows: list[dict[str, Any]], approved: boo
     task _goal_next_command named. A TODO task or a FAILED one whose run the budget left cannot cover
     gets the raise first; a FAILED task that can only resume gets resume alone. Reads only.
 
-    A FAILED read-only task still shows resume as before (Owner decision D3-10 A, a separate task)."""
+    A FAILED read-only task is judged on its plain /go alone; _goal_next_command names no resume for it
+    (task-0254, D3-10)."""
 
     if not approved:
         return next_command
