@@ -2,11 +2,12 @@
 
 - id: `task-0254-goal-status-read-only-resume-and-budget-wording`
 - title: `Goal status read-only resume hint and budget set reply wording (D3-10)`
-- status: `DOING`
+- status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-29 12:15 UTC`
-- updated_at: `2026-11-29 12:40 UTC`
+- updated_at: `2026-11-29 15:56 UTC`
 - summary: `task-0252 D3-10 후속. /goal status가 FAILED 읽기 전용 task에 /go <task-id> resume을 안내하지만 /go는 resume_not_for_read_only로 거절하는 불일치를 고쳐 읽기 전용 task에는 다시 실행만 안내하고, 예산 지정 응답의 "호출별 예산 통제는 아직 적용 전입니다" 문구를 2단계 뒤의 사실에 맞게 고친다. 예산 판정, run_check, RunGate, 금액 상수, /go의 거절 규칙은 바꾸지 않는다.`
+- completion_evidence: `candidate b12c7c8d97c5236c5adce1fd0ae59706007f331d (repair 0, retry 1 for a Reviewer call missing the approval marker). Reviewer PASS with no findings. QA PASS in a fresh detached worktree (Worker smoke 993/0 on temp paths, Discord self-check, SOP validator, no-secrets, diff check, ops data unchanged). Change 3 wording confirmed by the Owner. Owner final approval. Live bot check not done.`
 - source_command: `Owner 지시: D3-10 등록안 승인 (Claude Code 세션)`
 
 ## 등록 시 확인
@@ -97,6 +98,10 @@ task-0252 기록의 "Owner 결정 (원문, 3단계 정책)" 블록 중 D3-10 줄
 | A12 | Owner 결정 (원문, 변경 3 문구 확정) | "이 문구를 그대로 확정하고 candidate 커밋과 Reviewer로 진행할까요, 아니면 문구를 고칠까요?" | A14 답의 질문. 질문 앞 보고에 문구 전체를 보였다 |
 | A13 | Owner 결정 (원문, 변경 3 문구 확정) | "[Owner 답]" | 블록 머리말이다. 조건이 아니다 |
 | A14 | Owner 결정 (원문, 변경 3 문구 확정) | "문구 확정, 진행" | 변경 3 문구를 지금 그대로 확정하고 candidate 커밋과 Reviewer로 진행하는 승인으로 읽었다. A10의 열린 항목은 이것으로 닫혔다. 봇 재시작, push는 포함하지 않는다 |
+| A15 | Owner 결정 (원문, 최종 승인) | "[Manager 질문]" | 블록 머리말이다. 조건이 아니다 |
+| A16 | Owner 결정 (원문, 최종 승인) | "task-0254를 최종 승인하시겠어요, 아니면 보류하시겠어요?" | A18 답의 질문 |
+| A17 | Owner 결정 (원문, 최종 승인) | "[Owner 답]" | 블록 머리말이다. 조건이 아니다 |
+| A18 | Owner 결정 (원문, 최종 승인) | "승인" | 질문 앞 보고의 순서대로 Record Completion Evidence → Complete(DOING → DONE) → DONE checkpoint 커밋 → main ff-only 반영으로 읽었다. push, 봇 재시작, 실제 봇 확인, task-0253 정리, QA worktree 정리는 포함하지 않는다 |
 
 ## 등록안 (Owner 승인, 등록 시점)
 
@@ -167,3 +172,37 @@ Owner가 worktree에서 `/jarvis-self-review`를 한 번 실행했다(baseline `
 - preflight `check_task_record.py --require-quotes --baseline 207ebf5`: `staged_files=3`, `violations=0`, `status=PASS`, rc=0.
 - SOP validator PASS, `check_no_secrets.py` PASS(findings=0), `git diff --cached --check` 통과.
 - 소스 두 파일은 self-review 대상 그대로이므로 Worker smoke `total=993 failed=0`과 Discord `--self-check-suite` rc=0 결과를 그대로 쓴다.
+
+## Reviewer 결과 (candidate `b12c7c8d97c5236c5adce1fd0ae59706007f331d`)
+
+이 절부터는 candidate 뒤에 쓴 기록이며 DONE checkpoint에 함께 커밋한다.
+
+- 첫 호출은 verdict BLOCKED였다. Manager가 Owner 승인 원문을 `=== OWNER APPROVAL (verbatim) ===` 표시 줄 아래에 넣지 않은 호출 형식 문제였고 Reviewer는 아무것도 검토하지 않았다. 소스를 바꾸지 않고 형식만 고쳐 같은 candidate로 다시 불렀다(retry 1/1 사용, `repair_count=0`).
+- 두 번째 호출: verdict PASS, findings 없음, self_deviations 없음. 세 파일을 baseline..candidate diff로 읽었고, `/go`의 `read_only` 판정과 같은 `claude_worker.is_read_only_request`를 쓰는 것, 일반 FAILED 회귀를 기존 정확 비교 검사가 맡는다는 Manager 해석도 diff와 `git grep`으로 확인했다.
+- Reviewer unverified: Worker smoke와 검증 스크립트 실행 결과(아래 QA에서 실행해 확인), 변경 3 문구를 질문 앞 보고에서 보였다는 Manager 기록(대화 내용이라 허용 명령으로 볼 수 없음), 봇 재시작·push·실제 AI 호출 없음(Manager가 하지 않았다고 기록한다).
+
+## QA 결과 (candidate `b12c7c8d97c5236c5adce1fd0ae59706007f331d`)
+
+- 저장소 밖 새 detached worktree(`jarvis-core-worktrees/qa-task-0254-b12c7c8`)를 candidate에 두고 돌렸다. HEAD = candidate, 실행 전후 작업 트리 깨끗, baseline 대비 변경 파일 3개(owned 행 안).
+- Worker smoke `total=993 failed=0`(새 검사 3개와 기존 "with a whole run left status names both as before" 모두 PASS), Discord `--self-check-suite` rc=0, SOP validator PASS, `check_no_secrets.py` PASS, `git diff --check` 통과.
+- Worker smoke는 `JARVIS_REPORT_DIR`, `JARVIS_USAGE_LOG`, `JARVIS_GOAL_BUDGET_DIR`, `JARVIS_GOAL_PLAN_DIR`를 임시 경로로 돌려 실행했다. 실제 reports 147개, 사용량 기록 28줄, 계획 파일 11개, 예산 장부 폴더 파일 2개가 QA 전후 같았고 임시 폴더는 지웠다.
+- 실제 `claude` 호출, 실제 봇 실행·재시작, push는 하지 않았다.
+- QA 판정: PASS. Docs는 `not_required`(봇 응답 문구와 안내만 바뀌었고 기준 문서가 다루는 동작이 아니다).
+- 확인하지 못한 것: 실제 봇에서 바뀐 예산 지정 응답과 FAILED 읽기 전용 task의 status 안내(봇 재시작 뒤 적용된다).
+
+## Owner 결정 (원문, 최종 승인)
+
+```text
+[Manager 질문]
+task-0254를 최종 승인하시겠어요, 아니면 보류하시겠어요?
+
+[Owner 답]
+승인
+```
+
+질문 바로 앞의 보고는 Reviewer PASS(첫 호출 BLOCKED 뒤 retry), QA PASS, 운영 데이터 변화 없음, 예산 사용(retry 1/1, repair 0/1)과 승인 뒤 순서(completion evidence 기록 → Complete → DONE checkpoint → main ff 병합, push·봇 재시작은 따로 묻는다)였다.
+
+## DONE checkpoint (2026-11-30)
+
+- worktree에서 Console 모듈의 Record Completion Evidence Preview(`preview_completion_evidence`)와 `RECORD EVIDENCE` Confirm, Complete Preview(`preview_task_transition`, DOING → DONE)와 `COMPLETE TASK` Confirm을 차례로 했다. 서버는 띄우지 않았다.
+- 이 기록 한 파일을 task 브랜치에 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. push, 봇 재시작, 실제 봇 확인, task-0253 정리는 하지 않았다. main의 untracked `jarvis.bat`, task-0251·task-0253 기록은 그대로다.
