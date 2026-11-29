@@ -5,7 +5,7 @@
 - status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-28 05:27 UTC`
-- updated_at: `2026-11-28 12:18 UTC`
+- updated_at: `2026-11-29 12:06 UTC`
 - summary: `목표 예산 통제 3단계. 목표 task의 /go(일반, resume, revise, recheck, 읽기 전용)가 Worker 잠금, 상태 전이, worktree 생성 전에 예산 장부와 사용량 기록을 읽기만 해 검사하고, 2단계의 영속 차단 5종이 있거나 남은 예산이 실행 유형별 최소액(첫 리뷰 결과까지의 예약액 합)보다 적으면 아무것도 바꾸지 않고 거절하며, status의 다음 명령도 같은 판정을 따른다. 2단계 호출별 검사, reserve/settle 정책, 사용량 기록 형식, /work는 바꾸지 않는다.`
 - completion_evidence: `candidate f2b612604d2f942737d7daeb435a8e53be3a06ba (repair 0). Reviewer minor finding (smoke diff too large to read) accepted by the Owner under SOP 8 after a full-diff check showed no change in the RunGate unit tests. QA PASS in a fresh detached worktree (preflight with quotes, SOP validator, no-secrets, Console, intake, Discord self-check, Radar, Studyroom, Research Council, Worker smoke 990/0 on temp paths, ops data unchanged). Owner final approval. Live bot check not done.`
 - source_command: `Owner 지시: 목표 예산 3단계 task 등록안 승인 (Claude Code 세션)`
@@ -370,3 +370,45 @@ task-0252를 최종 승인할까요, 아니면 보류할까요?
 
 - worktree에서 Console 모듈의 Record Completion Evidence Preview(`preview_completion_evidence`)로 제안 값과 기존 값 없음을 확인한 뒤 `RECORD EVIDENCE`로 Confirm(`confirm_completion_evidence`)했다. 이어서 Complete Preview(`preview_task_transition`, DOING → DONE)의 `completion_evidence`가 방금 기록한 값인지 확인하고 `COMPLETE TASK`로 Confirm(`confirm_task_transition`)했다. 서버는 띄우지 않았다(Start와 같은 방식).
 - 이 기록 한 파일을 task 브랜치에 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. push, 봇 재시작, history 한 줄, 실제 봇 확인, D3-10 후속 task 등록은 하지 않았다. main의 untracked `jarvis.bat`과 task-0251 기록은 그대로다.
+
+## 실제 봇 확인 (DONE 뒤, 2026-11-29)
+
+DONE 뒤 Owner의 별도 승인으로 한 확인이다. completion_evidence는 한 번만 쓰는 값이라 "Live bot check not done." 문구가 그대로 남고, 이 확인의 결과는 이 절이 기록이다. 아래 근거를 두 가지로 나눈다. "Owner 붙여넣기"는 Owner가 Discord에서 보내고 받은 내용을 붙여 준 것이고 Manager가 Discord를 직접 보지는 않았다. "Manager 확인"은 Manager가 저장소와 저장소 밖 운영 데이터를 읽어 확인한 것이다.
+
+### 재시작과 비용 범위 (Manager 확인)
+
+- `main`과 `origin/main`이 `c2851ea`로 같아진 뒤 Owner가 직접 봇을 재시작했다. 새 봇 프로세스(PID 34248, `adapters/discord/bot_minimal.py`)가 2026-11-29 01:24(로컬)에 시작해 `127.0.0.1:8792`에서 LISTENING이었다. 시작 시각이 `c2851ea` 커밋(2026-11-28 21:18 +0900) 뒤라 3단계 코드로 돈다.
+- Jarvis는 `claude` CLI를 `claude -p`로 부르고, 사용량 기록의 `cost_usd`는 CLI의 API 환산 추정치다(`claude_worker.py` 주석). 이 확인에서 생긴 호출은 팀장 계획 1회뿐이다.
+
+### Discord 실제 봇 응답 (Owner 붙여넣기)
+
+| 순서 | 명령 | 응답 |
+| --- | --- | --- |
+| 1 | `/goal apps/studyroom/README.md 끝에 "예산 실사용 확인" 한 줄 추가` | 목표 계획 `goal-20261129-115130-773` 생성, 하위 작업 1개 · 판정 auto 1, 팀장 사용량 추정 $0.13, 실행과 task 생성 없음 |
+| 2 | `/goal goal-20261129-115130-773 budget 0.5` | 목표 예산 지정 $0.50 (예산 장부 1번째 줄) |
+| 3 | `/goal goal-20261129-115130-773 approve` | 승인, 예산 $0.50, "task 1개 × $2.50" 경고만 하고 승인, TODO task `task-0253-studyroom-readme-add` 1개 생성 |
+| 4 | `/goal goal-20261129-115130-773 status` | 예산 $0.50 · 사용 $0.00 · 남음 $0.50. 다음 명령이 `/go`가 아니라 예산 증액이었고 "남은 예산 $0.50로는 `/go task-0253-studyroom-readme-add`($0.95)를 시작하지 않습니다"라고 안내했다 |
+| 5 | `/go task-0253-studyroom-readme-add` | "⛔ 실행 전 예산 검사로 시작하지 않음", 사유 `goal_budget_run_short`, 남은 예산 $0.50 · 이 실행에 필요 $0.95 (Worker $0.60 + Reviewer $0.35), task 상태·기록·Worker 잠금·worktree·예산 장부를 바꾸지 않았고 AI 호출도 하지 않았다는 줄 |
+
+### 저장소와 운영 데이터 대조 (Manager 확인)
+
+시작 전 값은 1번 명령 전에 Manager가 저장한 값이고, 뒤 값은 5번 응답 뒤에 다시 읽은 값이다.
+
+| 항목 | 시작 전 | 뒤 | 근거 |
+| --- | --- | --- | --- |
+| 사용량 기록 | 27줄 | 28줄 | 늘어난 마지막 줄은 `stage` `lead_goal`, `goal_id` `goal-20261129-115130-773`, `cost_usd` 약 0.129(표시 $0.13). `worker`·`reviewer` 줄은 늘지 않았다 |
+| 예산 장부 | 폴더 없음 | `goal-20261129-115130-773.jsonl` 2줄 | 1줄 `budget_set` 50센트(11:55:09Z), 2줄 `approval_recorded`(11:56:06Z, eligible T1, warning true). reserve·settle 줄은 없다 |
+| 계획 파일 | 10개 | 11개 | 새 목표의 계획 파일 1개 |
+| task 기록 | 205개 | 206개 | 새 파일 `task-0253-studyroom-readme-add.md`(main에 untracked). status `TODO`, `created_at`과 `updated_at` 모두 `2026-11-29 11:56 UTC`라 `/go`가 상태를 바꾸지 않았다 |
+| reports | 147개 | 147개 | 실행이 시작되지 않았다 |
+| worktree | 3개 | 3개 | 같은 목록 |
+| 브랜치 | (목록 저장 안 함) | task-0253 브랜치 없음 | 시작 전 브랜치 목록은 따로 저장하지 않았다. 뒤에 읽은 로컬 브랜치 중 가장 최근 커밋은 `c2851ea`이고 task-0253 이름의 브랜치는 없다 |
+
+- 예산 장부 폴더에 0바이트 `goal-20261129-115130-773.lock` 파일이 생겼다. 만든 시각이 `2026-11-29 11:55:09Z`로 `budget_set` 줄과 같은 초이고, 이 확인 뒤에도 남아 있다.
+
+### 판정과 확인하지 않은 것
+
+- 판정: 재시작한 봇에서 status의 다음 명령 안내와 `/go`의 실행 전 거절(`goal_budget_run_short`)이 3단계 설계대로 동작했다. 거절 때 task 상태, 예산 장부, Worker 호출에 변화가 없었다.
+- 확인하지 않은 것: 예산이 충분해 사전 검사를 통과하는 실행, revise·recheck·resume·읽기 전용의 실제 봇 거절, 2단계 호출별 통제의 실제 봇 동작(task-0244 실제 봇 확인), 봇 출력 로그. 이것들은 이 절의 근거로 쓰지 않는다.
+- 하면서 발견한 것: 2번 응답의 "호출별 예산 통제는 아직 적용 전입니다" 문구(`adapters/discord/bot_minimal.py`의 `_format_goal_budget_reply`)는 2단계(task-0244) 뒤의 사실과 맞지 않는다. 이 task에서는 고치지 않고 D3-10 등록안에 넣는다.
+- task-0253: Console Close는 DOING·FAILED·ON_HOLD에서만 받으며 TODO는 받지 않는다(`TASK_CLOSE_TRANSITIONS`). 닫으려면 Hold(TODO → ON_HOLD) 뒤 Close가 필요해 이번에는 손대지 않았다. TODO 그대로이고 예산이 $0.50이라 `/go`는 실행 전에 거절된다.
