@@ -5,7 +5,7 @@
 - status: `DONE`
 - repo: `jarvis-core`
 - created_at: `2026-11-29 12:15 UTC`
-- updated_at: `2026-11-29 15:56 UTC`
+- updated_at: `2026-11-30 04:44 UTC`
 - summary: `task-0252 D3-10 후속. /goal status가 FAILED 읽기 전용 task에 /go <task-id> resume을 안내하지만 /go는 resume_not_for_read_only로 거절하는 불일치를 고쳐 읽기 전용 task에는 다시 실행만 안내하고, 예산 지정 응답의 "호출별 예산 통제는 아직 적용 전입니다" 문구를 2단계 뒤의 사실에 맞게 고친다. 예산 판정, run_check, RunGate, 금액 상수, /go의 거절 규칙은 바꾸지 않는다.`
 - completion_evidence: `candidate b12c7c8d97c5236c5adce1fd0ae59706007f331d (repair 0, retry 1 for a Reviewer call missing the approval marker). Reviewer PASS with no findings. QA PASS in a fresh detached worktree (Worker smoke 993/0 on temp paths, Discord self-check, SOP validator, no-secrets, diff check, ops data unchanged). Change 3 wording confirmed by the Owner. Owner final approval. Live bot check not done.`
 - source_command: `Owner 지시: D3-10 등록안 승인 (Claude Code 세션)`
@@ -102,6 +102,21 @@ task-0252 기록의 "Owner 결정 (원문, 3단계 정책)" 블록 중 D3-10 줄
 | A16 | Owner 결정 (원문, 최종 승인) | "task-0254를 최종 승인하시겠어요, 아니면 보류하시겠어요?" | A18 답의 질문 |
 | A17 | Owner 결정 (원문, 최종 승인) | "[Owner 답]" | 블록 머리말이다. 조건이 아니다 |
 | A18 | Owner 결정 (원문, 최종 승인) | "승인" | 질문 앞 보고의 순서대로 Record Completion Evidence → Complete(DOING → DONE) → DONE checkpoint 커밋 → main ff-only 반영으로 읽었다. push, 봇 재시작, 실제 봇 확인, task-0253 정리, QA worktree 정리는 포함하지 않는다 |
+| A19 | Owner 결정 (원문, 실제 봇 확인 생략) | "[Manager 질문]" | 블록 머리말이다. 조건이 아니다 |
+| A20 | Owner 결정 (원문, 실제 봇 확인 생략) | "실제 봇 확인을 생략할까요, 아니면 테스트 목표 예산을 $0.51로 올려 확인할까요?" | A22~A33 답의 질문 |
+| A21 | Owner 결정 (원문, 실제 봇 확인 생략) | "[Owner 답]" | 블록 머리말이다. 조건이 아니다 |
+| A22 | Owner 결정 (원문, 실제 봇 확인 생략) | "실제 Discord 봇 응답 확인은 생략합니다." | 생략했다. DONE 뒤 기록만 남긴다 |
+| A23 | Owner 결정 (원문, 실제 봇 확인 생략) | "테스트 목표 예산을 $0.51로 올리지 마세요." | 올리지 않았다 |
+| A24 | Owner 결정 (원문, 실제 봇 확인 생략) | "운영 예산 장부에 추가 기록도 남기지 마세요." | 장부 파일 2개, 내용 그대로다 |
+| A25 | Owner 결정 (원문, 실제 봇 확인 생략) | "task-0254 기록에 다음을 명확히 남겨 주세요." | 아래 여섯 항목을 "실제 봇 확인 (DONE 뒤, 2026-11-30)" 표에 적었다 |
+| A26 | Owner 결정 (원문, 실제 봇 확인 생략) | "실제 Discord 명령 응답 확인: 미실시" | 표의 같은 이름 행 |
+| A27 | Owner 결정 (원문, 실제 봇 확인 생략) | "봇 프로세스: PID 19280, 새 코드로 실행 확인" | 표의 같은 이름 행 |
+| A28 | Owner 결정 (원문, 실제 봇 확인 생략) | "봇 시작 시각: 2026-11-30 01:33 KST" | 표의 같은 이름 행 |
+| A29 | Owner 결정 (원문, 실제 봇 확인 생략) | "task-0254 DONE checkpoint: b24b41f" | 표의 같은 이름 행 |
+| A30 | Owner 결정 (원문, 실제 봇 확인 생략) | "미확인 사유: 새 문구 확인에 운영 예산 증액이 필요함" | 표의 같은 이름 행 |
+| A31 | Owner 결정 (원문, 실제 봇 확인 생략) | "단위 검사, QA, Discord self-check 결과는 기존 PASS 유지" | 표의 검증 결과 행 |
+| A32 | Owner 결정 (원문, 실제 봇 확인 생략) | "기록 수정 후 검증 결과를 보고하세요." | 이 기록 커밋 뒤 Owner에게 보고한다 |
+| A33 | Owner 결정 (원문, 실제 봇 확인 생략) | "예산 증액, AI 호출, task-0253 실행, 추가 봇 재시작은 하지 마세요." | 하지 않았다. 표의 하지 않은 것 행 |
 
 ## 등록안 (Owner 승인, 등록 시점)
 
@@ -206,3 +221,40 @@ task-0254를 최종 승인하시겠어요, 아니면 보류하시겠어요?
 
 - worktree에서 Console 모듈의 Record Completion Evidence Preview(`preview_completion_evidence`)와 `RECORD EVIDENCE` Confirm, Complete Preview(`preview_task_transition`, DOING → DONE)와 `COMPLETE TASK` Confirm을 차례로 했다. 서버는 띄우지 않았다.
 - 이 기록 한 파일을 task 브랜치에 DONE checkpoint로 커밋하고 main에 ff-only로 반영한다. push, 봇 재시작, 실제 봇 확인, task-0253 정리는 하지 않았다. main의 untracked `jarvis.bat`, task-0251·task-0253 기록은 그대로다.
+
+## Owner 결정 (원문, 실제 봇 확인 생략)
+
+```text
+[Manager 질문]
+실제 봇 확인을 생략할까요, 아니면 테스트 목표 예산을 $0.51로 올려 확인할까요?
+
+[Owner 답]
+실제 Discord 봇 응답 확인은 생략합니다.
+테스트 목표 예산을 $0.51로 올리지 마세요.
+운영 예산 장부에 추가 기록도 남기지 마세요.
+task-0254 기록에 다음을 명확히 남겨 주세요.
+* 실제 Discord 명령 응답 확인: 미실시
+* 봇 프로세스: PID 19280, 새 코드로 실행 확인
+* 봇 시작 시각: 2026-11-30 01:33 KST
+* task-0254 DONE checkpoint: b24b41f
+* 미확인 사유: 새 문구 확인에 운영 예산 증액이 필요함
+* 단위 검사, QA, Discord self-check 결과는 기존 PASS 유지
+기록 수정 후 검증 결과를 보고하세요.
+예산 증액, AI 호출, task-0253 실행, 추가 봇 재시작은 하지 마세요.
+```
+
+질문 바로 앞의 보고는 push 완료(`c2851ea..b24b41f`), Owner의 봇 재시작 뒤 Manager가 확인한 봇 프로세스, 새 예산 문구는 예산 지정·증액이 성공할 때만 나오므로 Discord에서 보려면 테스트 목표 `goal-20261129-115130-773`의 예산을 $0.50보다 올려 운영 예산 장부에 한 줄을 써야 한다는 점이었다.
+
+## 실제 봇 확인 (DONE 뒤, 2026-11-30)
+
+| 항목 | 결과 |
+| --- | --- |
+| 실제 Discord 명령 응답 확인 | 미실시(Owner 결정으로 생략) |
+| 봇 프로세스 | PID 19280, `C:\project\work\jarvis-core\adapters\discord\bot_minimal.py` 실행, 새 코드로 실행 확인 |
+| 봇 시작 시각 | 2026-11-30 01:33 KST(Owner 재시작). DONE checkpoint 커밋 시각 2026-11-30 00:56 KST 뒤이므로 task-0254 코드를 읽었다 |
+| task-0254 DONE checkpoint | `b24b41f`(main과 origin/main에 있음) |
+| 미확인 사유 | 새 예산 문구는 `/goal <goal-id> budget <USD>`의 지정·증액이 성공할 때만 나온다. 같거나 낮은 금액은 `goal_budget_not_increased`로 거절되어 새 문구가 나오지 않으므로, 확인하려면 운영 예산 증액이 필요하다 |
+| 검증 결과 | 단위 검사(Worker smoke 993/0), QA, Discord `--self-check-suite` 결과는 기존 PASS를 유지한다 |
+| 하지 않은 것 | 예산 증액, 운영 예산 장부 추가 기록, 실제 AI 호출, task-0253 실행, 추가 봇 재시작 |
+
+FAILED 읽기 전용 task의 status 안내도 실제 봇에서 재현하지 않았다(실패하는 실행이 필요하다).
